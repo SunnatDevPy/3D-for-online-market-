@@ -158,15 +158,19 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
     const sets = new Map(
       CAR_MODELS.map((model) => {
         const colors = all.filter((c) => c.model === model).map((c) => c.color);
+        // Reserve +2 spare slots per model so player can live-swap into ANY BMW/Mercedes from Garage!
+        const capacity = Math.max(2, colors.length + 2);
         const meshes = room.get(`car_${model}`)!.map((p) => {
-          const mesh = add(p.geometry, mats.street(p.material), colors.length);
-          if (p.material === 'paint') colors.forEach((_, i) => mesh.setColorAt(i, paint.set('#fff')));
+          const mesh = add(p.geometry, mats.street(p.material), capacity);
+          if (p.material === 'paint') {
+            for (let i = 0; i < capacity; i++) mesh.setColorAt(i, paint.set('#fff'));
+          }
           return mesh;
         });
         return [model, meshes] as const;
       })
     );
-    const count = { wheel: 0, wheel_big: 0 };
+    const count = { wheel: 16, wheel_big: 16 };
     for (const c of all) count[wheelOf(c.model)] += s.cars[c.model].axles.length * 2;
     const wheelSet = (kind: keyof typeof count): WheelMeshGroup => {
       const spin: THREE.InstancedMesh[] = [];
@@ -180,14 +184,38 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
       return { spin, fixed };
     };
     const wheels = { wheel: wheelSet('wheel'), wheel_big: wheelSet('wheel_big') };
-    const shadows = add(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.carShadow, all.length);
+    const shadows = add(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.carShadow, all.length + 2);
     shadows.renderOrder = 1;
-    const paints = all.map(({ color }) => {
-      const [r, g, b] = s.paints[color];
-      return new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
-    });
-    // amber lamps on the four corners; only the side that blinks is drawn
-    const blinkers = add(new THREE.BoxGeometry(0.07, 0.1, 0.2), new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.25, 0.08) }), traffic.cars.length * 2);
+    const paintMap = new Map<string, THREE.Color>();
+    for (const [key, rgb] of Object.entries(s.paints)) {
+      paintMap.set(key, new THREE.Color().setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace));
+    }
+    const defaultPaint = new THREE.Color('#ffffff');
+    // amber lamps on the four corners (traffic + player's own Q/E/X turn signals & hazards)
+    const blinkers = add(
+      new THREE.BoxGeometry(0.07, 0.1, 0.2),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 1.35, 0.08) }),
+      traffic.cars.length * 2 + 6
+    );
+    // Player car glowing red brake lights, white reverse lights & front headlight flares
+    const brakeLights = add(
+      new THREE.BoxGeometry(0.035, 0.082, 0.23),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 0.015, 0.015) }),
+      4
+    );
+    brakeLights.count = 0;
+    const reverseLights = add(
+      new THREE.BoxGeometry(0.035, 0.058, 0.12),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 2.85, 3.0) }),
+      4
+    );
+    reverseLights.count = 0;
+    const headLights = add(
+      new THREE.BoxGeometry(0.04, 0.082, 0.22),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 3.05, 2.7) }),
+      4
+    );
+    headLights.count = 0;
 
     // Asphalt drift skidmark decals (1 instanced draw call)
     const skidMat = new THREE.MeshBasicMaterial({
@@ -211,7 +239,22 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
     smokeMesh.count = 0;
     smokeMesh.renderOrder = 2;
 
-    return { traffic, town, group, sets, wheels, shadows, paints, blinkers, skids, smokeMesh };
+    return {
+      traffic,
+      town,
+      group,
+      sets,
+      wheels,
+      shadows,
+      paintMap,
+      defaultPaint,
+      blinkers,
+      brakeLights,
+      reverseLights,
+      headLights,
+      skids,
+      smokeMesh
+    };
   }, [room, mats, s]);
 
   const driftFx = useRef<{
@@ -262,10 +305,10 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
         }
       }
     };
-    /** n: which car, counted over all models */
+    /** colorKey: paint name in shop.json street.paints */
     const car = (
       model: CarModel,
-      n: number,
+      colorKey: string,
       x: number,
       z: number,
       yaw: number,
@@ -295,8 +338,9 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
       }
 
       body.compose(pos.set(x, y, z), turn, size.set(1, 1, 1));
+      const paintColor = fleet.paintMap.get(colorKey) ?? fleet.defaultPaint;
       for (const mesh of fleet.sets.get(model)!) {
-        if (mesh.instanceColor) mesh.setColorAt(mesh.count, fleet.paints[n]);
+        if (mesh.instanceColor) mesh.setColorAt(mesh.count, paintColor);
         mesh.setMatrixAt(mesh.count++, body);
       }
 
@@ -350,13 +394,15 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
   const shown = useRef('');
   const busStood = useRef(false);
   const sky = useRef<THREE.Mesh>(null);
+  const beamLightRef = useRef<THREE.SpotLight>(null);
+  const beamTargetObj = useMemo(() => new THREE.Object3D(), []);
   const shade = useMemo(
     () => ({ m: new THREE.Matrix4(), q: new THREE.Quaternion(), p: new THREE.Vector3(), s: new THREE.Vector3() }),
     []
   );
 
-  useFrame(({ camera }, rawDt) => {
-    const { traffic, town, shadows, blinkers, skids, smokeMesh } = fleet;
+  useFrame(({ camera, clock }, rawDt) => {
+    const { traffic, town, shadows, blinkers, brakeLights, reverseLights, headLights, skids, smokeMesh } = fleet;
     const dt = Math.min(rawDt, 0.05);
     const me = you.current;
     const walking = crowd.onRoad();
@@ -387,6 +433,7 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
     };
 
     const mapDots: MapCarDot[] | null = mapCarsRef ? [] : null;
+    const obstacles: typeof garage.trafficObstacles = [];
 
     place.begin(camera);
     garage.cars.forEach((c, i) => {
@@ -395,7 +442,7 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
         garage.settleSuspension(c, dt);
       }
       const cy = Number.isNaN(c.y) ? groundAt(c.x, c.z) : c.y;
-      place.car(c.model, i, x, c.z, c.yaw, c.driven, c.steer, cy, c.pitch, c.roll, c.rearDriven, c.wheelLift);
+      place.car(c.model, c.color, x, c.z, c.yaw, c.driven, c.steer, cy, c.pitch, c.roll, c.rearDriven, c.wheelLift);
       shadow(i, x, c.z, c.yaw, c.size.length, c.size.width, cy);
       if (mapDots && !c.away && c !== garage.driving) mapDots.push({ x: c.x, z: c.z, own: true });
     });
@@ -403,7 +450,8 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
     garage.clear = true;
     const heard: Parameters<StreetSound['cars']>[0] = traffic.cars.map((c, i) => {
       const { x, z, yaw, steer } = traffic.place(c);
-      place.car(c.model, s.parked.length + i, x, z, yaw, c.driven, steer);
+      place.car(c.model, c.color, x, z, yaw, c.driven, steer);
+      obstacles.push({ x, z, yaw, length: c.length, width: c.width });
       if (mapDots) mapDots.push({ x, z });
       const blink = traffic.blinks(c);
       if (blink) {
@@ -428,28 +476,107 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
     const firstTown = s.parked.length + traffic.cars.length;
     town.cars.forEach((c, i) => {
       const { x, z, yaw, steer } = town.place(c);
-      place.car(c.model, firstTown + i, x, z, yaw, c.driven, steer);
+      place.car(c.model, c.color, x, z, yaw, c.driven, steer);
+      obstacles.push({ x, z, yaw, length: c.length, width: c.width });
       if (mapDots) mapDots.push({ x, z });
       shadow(firstTown + i, x, z, yaw, c.length, c.width);
       solid(x, z, yaw, c.length, c.width);
       heard.push({ x, z, v: c.v, model: c.model });
     });
+    garage.trafficObstacles = obstacles;
 
     if (mapCarsRef && mapDots) mapCarsRef.current = mapDots;
 
-    // ---- Drift VFX (Rear Tire Skidmarks + Tire Smoke) & Audio (Screech + Curb Thump)
+    // ---- Player Driven Car Lights (Brake, Reverse, Q/E/X Signals, Night Headlight Beam) & Drift/Crash FX
     const mine = garage.driving;
     const fx = driftFx.current;
+    let brakeCount = 0;
+    let revCount = 0;
+    let headCount = 0;
     if (mine) {
       const speed = Math.hypot(mine.vx, mine.vz);
       sound.street?.skid(mine.drift, speed);
       if (mine.curbBump > 0.16) sound.street?.curbBump(mine.curbBump);
+      if (mine.crashImpact > 0.14) sound.street?.crash(mine.crashImpact);
+
+      const [cos, sin] = [Math.cos(mine.yaw), Math.sin(mine.yaw)];
+      const [high, inX, inZ] = INDICATOR[mine.model] ?? [0.66, 0.05, 0.2];
+      const cy = Number.isNaN(mine.y) ? s.road : mine.y;
+      shade.q.setFromAxisAngle(UP, mine.yaw);
+
+      // Glowing red brake lights (tucked cleanly inside rear taillight clusters)
+      if (mine.braking) {
+        for (const side of [-1, 1]) {
+          const ax = -(mine.size.length / 2 - inX * 0.25);
+          const az = side * Math.max(0.28, mine.size.width / 2 - 0.31);
+          shade.m.compose(
+            shade.p.set(mine.x + ax * cos + az * sin, cy + high + 0.075, mine.z - ax * sin + az * cos),
+            shade.q,
+            shade.s.set(1, 1, 1)
+          );
+          brakeLights.setMatrixAt(brakeCount++, shade.m);
+        }
+      }
+
+      // Glowing white reverse lights
+      if (mine.reversing) {
+        for (const side of [-1, 1]) {
+          const ax = -(mine.size.length / 2 - inX * 0.25);
+          const az = side * Math.max(0.2, mine.size.width / 2 - 0.44);
+          shade.m.compose(
+            shade.p.set(mine.x + ax * cos + az * sin, cy + high + 0.02, mine.z - ax * sin + az * cos),
+            shade.q,
+            shade.s.set(1, 1, 1)
+          );
+          reverseLights.setMatrixAt(revCount++, shade.m);
+        }
+      }
+
+      // Player's Q/E/X turn signals & hazard blinkers (1.6 Hz)
+      if (mine.signal !== 0 && Math.floor(clock.elapsedTime * 3.2) % 2 === 0) {
+        const sides = mine.signal === 2 ? [-1, 1] : [mine.signal];
+        for (const side of sides) {
+          for (const end of [1, -1]) {
+            const ax = end * (mine.size.length / 2 - inX);
+            const az = side * (mine.size.width / 2 - inZ);
+            shade.m.compose(
+              shade.p.set(mine.x + ax * cos + az * sin, cy + high, mine.z - ax * sin + az * cos),
+              shade.q,
+              shade.s.set(1, 1, 1)
+            );
+            blinkers.setMatrixAt(lit++, shade.m);
+          }
+        }
+      }
+
+      // Headlights & dynamic road SpotLight beam (auto at night or toggled via L)
+      const lightsOn = mine.headlightsOverride ?? nightRef.current;
+      if (lightsOn) {
+        for (const side of [-1, 1]) {
+          const ax = mine.size.length / 2 - inX * 0.25;
+          const az = side * Math.max(0.28, mine.size.width / 2 - 0.30);
+          shade.m.compose(
+            shade.p.set(mine.x + ax * cos + az * sin, cy + high + 0.03, mine.z - ax * sin + az * cos),
+            shade.q,
+            shade.s.set(1, 1, 1)
+          );
+          headLights.setMatrixAt(headCount++, shade.m);
+        }
+      }
+      if (beamLightRef.current) {
+        beamLightRef.current.visible = lightsOn;
+        if (lightsOn) {
+          const frontDist = mine.size.length / 2 + 0.15;
+          beamLightRef.current.position.set(mine.x + frontDist * cos, cy + high + 0.12, mine.z - frontDist * sin);
+          beamTargetObj.position.set(mine.x + (frontDist + 16) * cos, cy - 0.2, mine.z - (frontDist + 16) * sin);
+          beamTargetObj.updateMatrixWorld();
+        }
+      }
 
       if (mine.drift > 0.22 && speed > 2.4) {
         const spec = s.cars[mine.model];
         const rearAx = spec.axles[0];
         const track = spec.track;
-        const [cos, sin] = [Math.cos(mine.yaw), Math.sin(mine.yaw)];
         const velYaw = Math.atan2(-mine.vz, mine.vx);
 
         fx.skidTimer += dt;
@@ -494,7 +621,18 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
       }
     } else {
       sound.street?.skid(0, 0);
+      if (beamLightRef.current) beamLightRef.current.visible = false;
     }
+
+    brakeLights.count = brakeCount;
+    brakeLights.visible = brakeCount > 0;
+    if (brakeCount > 0) brakeLights.instanceMatrix.needsUpdate = true;
+    reverseLights.count = revCount;
+    reverseLights.visible = revCount > 0;
+    if (revCount > 0) reverseLights.instanceMatrix.needsUpdate = true;
+    headLights.count = headCount;
+    headLights.visible = headCount > 0;
+    if (headCount > 0) headLights.instanceMatrix.needsUpdate = true;
 
     // Update smoke puffs
     if (fx.puffs.length > 0) {
@@ -567,6 +705,18 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
       ))}
       <primitive object={trees} />
       <primitive object={fleet.group} />
+      <primitive object={beamTargetObj} />
+      <spotLight
+        ref={beamLightRef}
+        visible={false}
+        color="#fff6e0"
+        intensity={48}
+        distance={36}
+        angle={0.58}
+        penumbra={0.55}
+        decay={1.4}
+        target={beamTargetObj}
+      />
       <Passers crowd={crowd} seated={quality === 'high' ? 11 : 6} groundAt={groundAt} />
       <Boards night={night} />
       {snow ? <Snowfall night={night} quality={quality} /> : <Fountain night={night} />}

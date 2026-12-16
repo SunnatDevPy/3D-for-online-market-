@@ -81,9 +81,17 @@ interface ShopOverlayProps {
   nearCar: CarModel | null;
   /** The number on the speedometer, written by the 3D loop */
   speedRef: React.MutableRefObject<HTMLElement | null>;
+  /** Gear label (R / N / 1..6), written directly by the 3D loop */
+  gearRef?: React.MutableRefObject<HTMLElement | null>;
+  /** RPM bar fill element, written directly by the 3D loop */
+  rpmRef?: React.MutableRefObject<HTMLElement | null>;
+  /** Left & right turn signal indicator refs */
+  sigLeftRef?: React.MutableRefObject<HTMLElement | null>;
+  sigRightRef?: React.MutableRefObject<HTMLElement | null>;
   /** Drift badge toggled directly by the 3D loop without React re-renders */
   driftRef?: React.MutableRefObject<HTMLElement | null>;
   onToggleCar: () => void;
+  onCycleDriveCam?: () => void;
   onHorn: () => void;
   onTouchHandbrake?: (active: boolean) => void;
   onSkipArrival: () => void;
@@ -129,8 +137,13 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
   driving,
   nearCar,
   speedRef,
+  gearRef,
+  rpmRef,
+  sigLeftRef,
+  sigRightRef,
   driftRef,
   onToggleCar,
+  onCycleDriveCam,
   onHorn,
   onTouchHandbrake,
   onSkipArrival,
@@ -141,6 +154,20 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
   const [selectedPay, setSelectedPay] = useState<PaymentMethod>('card');
   const [paying, setPaying] = useState(false);
   const [showJson, setShowJson] = useState(false);
+
+  // Multi-touch mobile driving pedals state (left/right steering + gas/brake simultaneously!)
+  const pedalRef = useRef({ left: false, right: false, gas: false, brake: false });
+  const pushPedals = () => {
+    const p = pedalRef.current;
+    const right = (p.right ? 1 : 0) - (p.left ? 1 : 0);
+    const forward = (p.gas ? 1 : 0) - (p.brake ? 1 : 0);
+    onTouchMove(right, forward, false);
+  };
+  useEffect(() => {
+    if (!driving) {
+      pedalRef.current = { left: false, right: false, gas: false, brake: false };
+    }
+  }, [driving]);
 
   const compassArrowRef = useRef<HTMLSpanElement>(null);
   const compassDistRef = useRef<HTMLSpanElement>(null);
@@ -320,19 +347,32 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
           <div className="dock">
             {driving && (
               <div className="speed-card" id="speed-card">
-                <div className="speed-now">
-                  <b className="tabular" ref={speedRef}>
-                    0
-                  </b>
-                  <span>km/soat</span>
+                <div className="speed-main-row">
+                  <span className="sig-arrow" id="sig-left" ref={sigLeftRef} aria-hidden="true">◀</span>
+                  <span className="gear-pill tabular" id="gear-badge" ref={gearRef}>1</span>
+                  <div className="speed-now">
+                    <b className="tabular" ref={speedRef}>
+                      0
+                    </b>
+                    <span>km/soat</span>
+                  </div>
+                  <span className="sig-arrow" id="sig-right" ref={sigRightRef} aria-hidden="true">▶</span>
+                  <span className="drift-badge" id="drift-badge" ref={driftRef}>
+                    DRIFT
+                  </span>
+                  <div className="speed-name">{CAR_NAMES[driving]}</div>
+                  {onCycleDriveCam && (
+                    <button type="button" className="hover-cta-btn is-plain is-compact" id="car-cam-btn" title="Kamera (V)" onClick={stop(onCycleDriveCam)}>
+                      Kamera <Key>V</Key>
+                    </button>
+                  )}
+                  <button type="button" className="hover-cta-btn is-plain is-compact" id="car-exit-btn" onClick={stop(onToggleCar)}>
+                    Tushish <Key>F</Key>
+                  </button>
                 </div>
-                <span className="drift-badge" id="drift-badge" ref={driftRef}>
-                  DRIFT
-                </span>
-                <div className="speed-name">{CAR_NAMES[driving]}</div>
-                <button type="button" className="hover-cta-btn is-plain" id="car-exit-btn" onClick={stop(onToggleCar)}>
-                  Tushish <Key>F</Key>
-                </button>
+                <div className="rpm-track" aria-hidden="true">
+                  <span className="rpm-fill" id="rpm-bar-fill" ref={rpmRef} />
+                </div>
               </div>
             )}
             {nearCar && !driving && !hasTarget && (
@@ -414,16 +454,22 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
                     <Key>D</Key> rul
                   </span>
                   <span>
-                    <Key>Space</Key> drift / tormoz
+                    <Key>Space</Key> drift
                   </span>
                   <span>
-                    <Key>H</Key> signal
+                    <Key>Q</Key>/<Key>E</Key>/<Key>X</Key> chiroq
+                  </span>
+                  <span>
+                    <Key>L</Key> fara
+                  </span>
+                  <span>
+                    <Key>V</Key> kamera
+                  </span>
+                  <span>
+                    <Key>G</Key> garaj
                   </span>
                   <span>
                     <Key>M</Key> xarita
-                  </span>
-                  <span>
-                    <Key>9</Key>/<Key>0</Key> mini xarita
                   </span>
                 </>
               ) : (
@@ -444,6 +490,9 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
                 <Key>B</Key> savat
               </span>
               <span>
+                <Key>G</Key> garaj
+              </span>
+              <span>
                 <Key>M</Key> xarita
               </span>
               <span>
@@ -459,10 +508,93 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
 
           {touchEnabled && (
             <div className="touch-layer is-visible">
-              <Joystick onMove={onTouchMove} />
+              {driving ? (
+                <div className="touch-steer-pad" id="touch-steer-pad">
+                  <button
+                    type="button"
+                    className="touch-pedal-btn is-steer"
+                    aria-label="Chapga burish"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      pedalRef.current.left = true;
+                      pushPedals();
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      pedalRef.current.left = false;
+                      pushPedals();
+                    }}
+                    onPointerCancel={() => {
+                      pedalRef.current.left = false;
+                      pushPedals();
+                    }}
+                    onPointerLeave={() => {
+                      pedalRef.current.left = false;
+                      pushPedals();
+                    }}
+                  >
+                    ◀
+                  </button>
+                  <button
+                    type="button"
+                    className="touch-pedal-btn is-steer"
+                    aria-label="O'ngga burish"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      pedalRef.current.right = true;
+                      pushPedals();
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      pedalRef.current.right = false;
+                      pushPedals();
+                    }}
+                    onPointerCancel={() => {
+                      pedalRef.current.right = false;
+                      pushPedals();
+                    }}
+                    onPointerLeave={() => {
+                      pedalRef.current.right = false;
+                      pushPedals();
+                    }}
+                  >
+                    ▶
+                  </button>
+                </div>
+              ) : (
+                <Joystick onMove={onTouchMove} />
+              )}
               <div className="touch-actions">
                 {driving && (
-                  <>
+                  <div className="touch-drive-pedals">
+                    <button type="button" className="touch-jump-btn" aria-label="Signal" onClick={stop(onHorn)}>
+                      <Icon name="horn" size={22} />
+                    </button>
+                    <button
+                      type="button"
+                      className="touch-pedal-btn is-brake"
+                      aria-label="Tormoz / Orqaga"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        pedalRef.current.brake = true;
+                        pushPedals();
+                      }}
+                      onPointerUp={(e) => {
+                        e.stopPropagation();
+                        pedalRef.current.brake = false;
+                        pushPedals();
+                      }}
+                      onPointerCancel={() => {
+                        pedalRef.current.brake = false;
+                        pushPedals();
+                      }}
+                      onPointerLeave={() => {
+                        pedalRef.current.brake = false;
+                        pushPedals();
+                      }}
+                    >
+                      TORMOZ
+                    </button>
                     <button
                       type="button"
                       className="touch-drift-btn"
@@ -480,10 +612,32 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
                     >
                       DRIFT
                     </button>
-                    <button type="button" className="touch-jump-btn" aria-label="Signal" onClick={stop(onHorn)}>
-                      <Icon name="horn" size={24} />
+                    <button
+                      type="button"
+                      className="touch-pedal-btn is-gas"
+                      aria-label="Gaz"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        pedalRef.current.gas = true;
+                        pushPedals();
+                      }}
+                      onPointerUp={(e) => {
+                        e.stopPropagation();
+                        pedalRef.current.gas = false;
+                        pushPedals();
+                      }}
+                      onPointerCancel={() => {
+                        pedalRef.current.gas = false;
+                        pushPedals();
+                      }}
+                      onPointerLeave={() => {
+                        pedalRef.current.gas = false;
+                        pushPedals();
+                      }}
+                    >
+                      GAZ
                     </button>
-                  </>
+                  </div>
                 )}
                 {cartCount > 0 && !driving && (
                   <button

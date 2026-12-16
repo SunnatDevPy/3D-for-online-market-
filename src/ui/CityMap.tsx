@@ -1,13 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Icon } from './Icon';
 import { Key } from './Key';
 import type { OnlineClient } from '../online/OnlineClient';
 import type { ShopData } from '../scene/assets';
 import type { MapCarDot } from '../scene/Outdoors';
-import { CITY_PLACES, nearestPlace, type Place } from '../world/city';
+import { CITY_PLACES, nearestPlace, streetRoute, type Place, type Spot } from '../world/city';
 import { LAKE, PITCH, RING, SIDE_ROADS, YARDS } from '../world/district';
 
-const line = (points: Array<{ x: number; z: number }>) => points.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ');
+const line = (points: ReadonlyArray<Spot>) => points.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ');
 
 /** Minimap size steps controlled by keys 9 (smaller) and 0 (larger) */
 export const MINIMAP_SIZES = [
@@ -56,8 +56,9 @@ const Streets: React.FC<{ shop: ShopData }> = React.memo(({ shop }) => (
 /**
  * Always-visible live corner Minimap:
  * - Follows the player & zooms dynamically when driving
- * - Resizes smoothly via keys 9 (smaller) and 0 (larger) or its +/- buttons
- * - Clicking the map or pressing M opens the full interactive City Map
+ * - Resizes via keys 9 (smaller) and 0 (larger) or its +/- buttons
+ * - Supports North-Up and GTA Heading-Up rotating radar toggle
+ * - Draws live cyan GPS route line + distance banner to active waypoint
  */
 export const MiniMap: React.FC<{
   online: OnlineClient;
@@ -66,36 +67,69 @@ export const MiniMap: React.FC<{
   sizeIndex: number;
   driving: boolean;
   touchEnabled: boolean;
+  gpsTarget: Place | null;
+  onClearGps: () => void;
+  onArriveGps: (place: Place) => void;
   onResize: (delta: -1 | 1) => void;
   onOpenFullMap: () => void;
-}> = ({ online, shop, carsRef, sizeIndex, driving, touchEnabled, onResize, onOpenFullMap }) => {
+}> = ({
+  online,
+  shop,
+  carsRef,
+  sizeIndex,
+  driving,
+  touchEnabled,
+  gpsTarget,
+  onClearGps,
+  onArriveGps,
+  onResize,
+  onOpenFullMap
+}) => {
   const [snap, setSnap] = useState<{ x: number; z: number; yaw: number; cars: MapCarDot[] }>({
     x: online.me.x,
     z: online.me.z,
     yaw: online.me.yaw,
     cars: []
   });
+  const [rotateRadar, setRotateRadar] = useState(false);
 
   useEffect(() => {
     const sync = () => {
-      setSnap({
+      const next = {
         x: online.me.x,
         z: online.me.z,
         yaw: online.me.yaw,
         cars: carsRef.current
-      });
+      };
+      setSnap(next);
+      if (gpsTarget && Math.hypot(gpsTarget.x - next.x, gpsTarget.z - next.z) < 12) {
+        onArriveGps(gpsTarget);
+      }
     };
     sync();
-    const id = window.setInterval(sync, 90);
+    const id = window.setInterval(sync, 95);
     return () => window.clearInterval(id);
-  }, [online, carsRef]);
+  }, [online, carsRef, gpsTarget, onArriveGps]);
+
+  // Quantize GPS start point to 3m grid so route recomputes smoothly without churn
+  const qx = Math.round(snap.x / 3) * 3;
+  const qz = Math.round(snap.z / 3) * 3;
+  const gpsPoints = useMemo(() => {
+    if (!gpsTarget) return null;
+    const path = streetRoute({ x: qx, z: qz }, gpsTarget);
+    return line([{ x: qx, z: qz }, ...path]);
+  }, [gpsTarget, qx, qz]);
 
   const preset = MINIMAP_SIZES[Math.max(0, Math.min(MINIMAP_SIZES.length - 1, sizeIndex))];
-  // Zoom out slightly when driving so upcoming intersections & turns are easy to read
-  const span = driving ? preset.span * 1.24 : preset.span;
+  const span = driving ? preset.span * 1.26 : preset.span;
   const half = span / 2;
   const viewBox = `${(snap.x - half).toFixed(1)} ${(snap.z - half).toFixed(1)} ${span.toFixed(1)} ${span.toFixed(1)}`;
   const area = nearestPlace(snap.x, snap.z);
+  const gpsDist = gpsTarget ? Math.max(1, Math.round(Math.hypot(gpsTarget.x - snap.x, gpsTarget.z - snap.z))) : 0;
+
+  const headingDeg = (-snap.yaw * 180) / Math.PI;
+  const mapRot = rotateRadar ? `rotate(${-headingDeg.toFixed(1)} ${snap.x.toFixed(1)} ${snap.z.toFixed(1)})` : undefined;
+  const arrowRot = rotateRadar ? 0 : headingDeg;
 
   const stop = (fn: () => void) => (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -104,61 +138,88 @@ export const MiniMap: React.FC<{
 
   return (
     <div
-      className={`minimap-card${touchEnabled ? ' is-touch' : ''}${driving ? ' is-driving' : ''}`}
-      id="minimap-card"
+      className={`minimap-wrap${touchEnabled ? ' is-touch' : ''}${driving ? ' is-driving' : ''}`}
       style={{ width: `${preset.px}px` }}
-      aria-label="Mini xarita"
     >
-      <div className="minimap-viewport" style={{ width: `${preset.px}px`, height: `${preset.px}px` }} onClick={stop(onOpenFullMap)}>
-        <svg className="minimap-svg" viewBox={viewBox} role="img" aria-label="Mini xarita">
-          <Streets shop={shop} />
-          {snap.cars.map((c, idx) => (
-            <circle key={idx} cx={c.x} cy={c.z} r={c.own ? 2.1 : 1.7} className={c.own ? 'map-car-own' : 'map-car'} />
-          ))}
-          {CITY_PLACES.map((p) => (
-            <circle key={p.id} cx={p.x} cy={p.z} r={2.3} className="map-pin-mini" />
-          ))}
-          <g transform={`translate(${snap.x} ${snap.z}) rotate(${(-snap.yaw * 180) / Math.PI})`}>
-            <circle r={5.4} className="map-me-halo" />
-            <path d="M 0 -6.8 L 3.4 3.4 L 0 1.6 L -3.4 3.4 Z" className="map-me-arrow" />
-          </g>
-        </svg>
-        <span className="minimap-north" aria-hidden="true">N</span>
-        <div className="minimap-bar" onClick={(e) => e.stopPropagation()}>
-          <span className="minimap-area" title={area.name}>{area.name}</span>
-          <div className="minimap-controls">
-            <button
-              type="button"
-              className="minimap-btn"
-              id="minimap-smaller-btn"
-              title="Kichraytirish (9)"
-              aria-label="Mini xaritani kichraytirish"
-              disabled={sizeIndex <= 0}
-              onClick={stop(() => onResize(-1))}
-            >
-              9−
-            </button>
-            <button
-              type="button"
-              className="minimap-btn"
-              id="minimap-larger-btn"
-              title="Kattalashtirish (0)"
-              aria-label="Mini xaritani kattalashtirish"
-              disabled={sizeIndex >= MINIMAP_SIZES.length - 1}
-              onClick={stop(() => onResize(1))}
-            >
-              0+
-            </button>
-            <button
-              type="button"
-              className="minimap-btn is-accent"
-              id="minimap-expand-btn"
-              title="To'liq xarita (M)"
-              aria-label="To'liq xaritani ochish"
-              onClick={stop(onOpenFullMap)}
-            >
-              M
-            </button>
+      {gpsTarget && (
+        <div className="minimap-gps-pill" id="minimap-gps-pill">
+          <span className="minimap-gps-text">
+            <b>GPS:</b> {gpsTarget.name} • <em className="tabular">{gpsDist} m</em>
+          </span>
+          <button
+            type="button"
+            className="minimap-gps-close"
+            aria-label="GPS marshrutni bekor qilish"
+            onClick={stop(onClearGps)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      <div className="minimap-card-inner" id="minimap-card" style={{ width: `${preset.px}px` }} aria-label="Mini xarita">
+        <div className="minimap-viewport" style={{ width: `${preset.px}px`, height: `${preset.px}px` }} onClick={stop(onOpenFullMap)}>
+          <svg className="minimap-svg" viewBox={viewBox} role="img" aria-label="Mini xarita">
+            <g transform={mapRot}>
+              <Streets shop={shop} />
+              {gpsPoints && <polyline points={gpsPoints} className="map-gps-route" />}
+              {snap.cars.map((c, idx) => (
+                <circle key={idx} cx={c.x} cy={c.z} r={c.own ? 2.1 : 1.7} className={c.own ? 'map-car-own' : 'map-car'} />
+              ))}
+              {CITY_PLACES.map((p) => (
+                <circle key={p.id} cx={p.x} cy={p.z} r={gpsTarget?.id === p.id ? 4.2 : 2.3} className={gpsTarget?.id === p.id ? 'map-gps-pin' : 'map-pin-mini'} />
+              ))}
+            </g>
+            <g transform={`translate(${snap.x} ${snap.z}) rotate(${arrowRot.toFixed(1)})`}>
+              <circle r={5.4} className="map-me-halo" />
+              <path d="M 0 -6.8 L 3.4 3.4 L 0 1.6 L -3.4 3.4 Z" className="map-me-arrow" />
+            </g>
+          </svg>
+          <button
+            type="button"
+            className={`minimap-north${rotateRadar ? ' is-radar' : ''}`}
+            title={rotateRadar ? 'Shimolga qaratish' : 'Radar (aylanuvchi) rejimi'}
+            aria-label="Xarita yo'nalish rejimi"
+            onClick={stop(() => setRotateRadar((v) => !v))}
+          >
+            {rotateRadar ? '◎' : 'N'}
+          </button>
+          <div className="minimap-bar" onClick={(e) => e.stopPropagation()}>
+            <span className="minimap-area" title={area.name}>{area.name}</span>
+            <div className="minimap-controls">
+              <button
+                type="button"
+                className="minimap-btn"
+                id="minimap-smaller-btn"
+                title="Kichraytirish (9)"
+                aria-label="Mini xaritani kichraytirish"
+                disabled={sizeIndex <= 0}
+                onClick={stop(() => onResize(-1))}
+              >
+                9−
+              </button>
+              <button
+                type="button"
+                className="minimap-btn"
+                id="minimap-larger-btn"
+                title="Kattalashtirish (0)"
+                aria-label="Mini xaritani kattalashtirish"
+                disabled={sizeIndex >= MINIMAP_SIZES.length - 1}
+                onClick={stop(() => onResize(1))}
+              >
+                0+
+              </button>
+              <button
+                type="button"
+                className="minimap-btn is-accent"
+                id="minimap-expand-btn"
+                title="To'liq xarita (M)"
+                aria-label="To'liq xaritani ochish"
+                onClick={stop(onOpenFullMap)}
+              >
+                M
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -172,9 +233,13 @@ export const CityMap: React.FC<{
   shop: ShopData;
   carsRef: React.MutableRefObject<MapCarDot[]>;
   open: boolean;
+  driving: boolean;
+  gpsTarget: Place | null;
   onToggle: () => void;
   onWalk: (place: Place) => void;
-}> = ({ online, shop, carsRef, open, onToggle, onWalk }) => {
+  onSetGps: (place: Place) => void;
+  onClearGps: () => void;
+}> = ({ online, shop, carsRef, open, driving, gpsTarget, onToggle, onWalk, onSetGps, onClearGps }) => {
   const [snap, setSnap] = useState<{ x: number; z: number; yaw: number; cars: MapCarDot[] }>({
     x: online.me.x,
     z: online.me.z,
@@ -196,6 +261,12 @@ export const CityMap: React.FC<{
     const t = window.setInterval(sync, 140);
     return () => window.clearInterval(t);
   }, [online, carsRef, open]);
+
+  const gpsPoints = useMemo(() => {
+    if (!open || !gpsTarget) return null;
+    const path = streetRoute({ x: snap.x, z: snap.z }, gpsTarget);
+    return line([{ x: snap.x, z: snap.z }, ...path]);
+  }, [open, gpsTarget, snap.x, snap.z]);
 
   return (
     <>
@@ -233,36 +304,48 @@ export const CityMap: React.FC<{
                 <div>
                   <b>Shahar xaritasi</b>
                   <span>
-                    <Key>M</Key> yopish • <Key>9</Key> / <Key>0</Key> mini xarita o&apos;lchami
+                    <Key>M</Key> yopish • <Key>9</Key> / <Key>0</Key> mini xarita • Manzilni bosing —{' '}
+                    {driving ? 'GPS marshrut chiziladi' : 'GPS yoki piyoda boring'}
                   </span>
                 </div>
               </div>
-              <button type="button" className="close-btn" id="full-map-close-btn" aria-label="Yopish" onClick={onToggle}>
-                <Icon name="close" size={18} />
-              </button>
+              <div className="full-map-head-actions">
+                {gpsTarget && (
+                  <button type="button" className="gps-clear-btn" onClick={onClearGps}>
+                    GPS tozalash
+                  </button>
+                )}
+                <button type="button" className="close-btn" id="full-map-close-btn" aria-label="Yopish" onClick={onToggle}>
+                  <Icon name="close" size={18} />
+                </button>
+              </div>
             </div>
 
             <div className="full-map-body">
               <div className="full-map-canvas-wrap">
                 <svg className="full-map-svg" viewBox="-154 -22 252 248" role="img" aria-label="Ko'cha xaritasi">
                   <Streets shop={shop} />
+                  {gpsPoints && <polyline points={gpsPoints} className="map-gps-route is-full" />}
                   {snap.cars.map((c, idx) => (
                     <circle key={idx} cx={c.x} cy={c.z} r={c.own ? 2.4 : 1.8} className={c.own ? 'map-car-own' : 'map-car'} />
                   ))}
-                  {CITY_PLACES.map((p, i) => (
-                    <g
-                      key={p.id}
-                      className="full-map-pin"
-                      transform={`translate(${p.x} ${p.z})`}
-                      onClick={() => onWalk(p)}
-                    >
-                      <circle r={5.4} className="map-dot" />
-                      <text y={2.5} textAnchor="middle" className="map-number">
-                        {i + 1}
-                      </text>
-                      <title>{p.name}</title>
-                    </g>
-                  ))}
+                  {CITY_PLACES.map((p, i) => {
+                    const isGps = gpsTarget?.id === p.id;
+                    return (
+                      <g
+                        key={p.id}
+                        className="full-map-pin"
+                        transform={`translate(${p.x} ${p.z})`}
+                        onClick={() => (driving ? onSetGps(p) : onWalk(p))}
+                      >
+                        <circle r={isGps ? 7.2 : 5.4} className={isGps ? 'map-gps-pin' : 'map-dot'} />
+                        <text y={2.5} textAnchor="middle" className="map-number">
+                          {i + 1}
+                        </text>
+                        <title>{p.name}</title>
+                      </g>
+                    );
+                  })}
                   <g transform={`translate(${snap.x} ${snap.z}) rotate(${(-snap.yaw * 180) / Math.PI})`}>
                     <circle r={8.2} className="map-me-halo" />
                     <path d="M 0 -9.8 L 4.5 4.2 L 0 1.8 L -4.5 4.2 Z" className="map-me-arrow" />
@@ -270,6 +353,7 @@ export const CityMap: React.FC<{
                 </svg>
                 <div className="full-map-legend">
                   <span><i className="leg-me" /> Siz</span>
+                  <span><i className="leg-gps" /> GPS yo&apos;l</span>
                   <span><i className="leg-shop" /> OKA GO&apos;SHT</span>
                   <span><i className="leg-own" /> Parkovka</span>
                   <span><i className="leg-car" /> Trafik</span>
@@ -280,15 +364,27 @@ export const CityMap: React.FC<{
                 <div className="full-map-sidehead">Qayerga boramiz?</div>
                 <ol className="city-list full-map-list">
                   {CITY_PLACES.map((p, i) => (
-                    <li key={p.id}>
-                      <button type="button" onClick={() => onWalk(p)}>
-                        <i>{i + 1}</i>
-                        <span>
-                          <b>{p.name}</b>
-                          <small>{p.note}</small>
-                        </span>
-                        <em className="tabular">{Math.max(1, Math.round(Math.hypot(p.x - snap.x, p.z - snap.z)))} m</em>
-                      </button>
+                    <li key={p.id} className={gpsTarget?.id === p.id ? 'is-gps-row' : undefined}>
+                      <div className="city-row-wrap">
+                        <button type="button" className="city-row-main" onClick={() => (driving ? onSetGps(p) : onWalk(p))}>
+                          <i>{i + 1}</i>
+                          <span>
+                            <b>{p.name}</b>
+                            <small>{p.note}</small>
+                          </span>
+                          <em className="tabular">{Math.max(1, Math.round(Math.hypot(p.x - snap.x, p.z - snap.z)))} m</em>
+                        </button>
+                        {!driving && (
+                          <button
+                            type="button"
+                            className="city-row-gps-btn"
+                            title="GPS marshrut chizish"
+                            onClick={() => onSetGps(p)}
+                          >
+                            GPS
+                          </button>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ol>

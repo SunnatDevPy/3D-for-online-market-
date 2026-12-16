@@ -318,4 +318,41 @@ describe('vehicle physics: handbrake drift & 4-wheel curb suspension', () => {
     expect(maxPitch).toBeGreaterThan(0.01);
     expect(maxWheelSpread).toBeGreaterThan(0.05);
   });
+
+  it('shifts through gears, collides with moving traffic cars and swaps BMW models cleanly', () => {
+    const layout = buildStoreLayoutData([], shop);
+    const car = layout.garage.cars[0];
+    layout.garage.swapCar('bmw_e30', 'henna', car);
+    expect(car.model).toBe('bmw_e30');
+    expect(car.color).toBe('henna');
+
+    car.x = -50;
+    car.z = 24;
+    car.yaw = 0;
+    layout.garage.enter(car);
+
+    // Accelerate through gears
+    for (let i = 0; i < 160; i++) {
+      layout.garage.drive(1 / 60, { gas: 1, wheel: 0, handbrake: false }, [], false);
+    }
+    expect(Number(car.gear)).toBeGreaterThanOrEqual(3);
+    expect(car.rpm).toBeGreaterThan(0.3);
+
+    // Put a traffic car cleanly ahead -> drive into it and verify real car-to-car collision & impact
+    layout.garage.trafficObstacles = [{ x: car.x + 6.5, z: car.z, yaw: 0, length: 4.8, width: 1.9 }];
+    let maxCrash = 0;
+    for (let i = 0; i < 30; i++) {
+      layout.garage.drive(1 / 60, { gas: 1, wheel: 0, handbrake: false }, [], false);
+      maxCrash = Math.max(maxCrash, car.crashImpact);
+    }
+    expect(maxCrash).toBeGreaterThan(0.2);
+
+    // Braking lights up brake lamps; reversing switches to R
+    layout.garage.trafficObstacles = [];
+    for (let i = 0; i < 60; i++) {
+      layout.garage.drive(1 / 60, { gas: -1, wheel: 0, handbrake: false }, [], false);
+    }
+    expect(car.reversing).toBe(true);
+    expect(car.gear).toBe('R');
+  });
 });

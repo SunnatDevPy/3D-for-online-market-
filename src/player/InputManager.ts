@@ -12,6 +12,8 @@ export interface InputCallbacks {
   onEscape(): void;
   onHorn(): void;
   onView(): void;
+  onSignal?(sig: -1 | 1 | 2): void;
+  onHeadlights?(): void;
   onPointerLockChange(locked: boolean): void;
 }
 
@@ -180,7 +182,19 @@ export class InputManager {
           return;
         }
         if (e.code === 'KeyE') {
-          this.callbacks.onPickCenter();
+          if (!e.repeat) this.callbacks.onPickCenter();
+          return;
+        }
+        if (e.code === 'KeyQ') {
+          if (!e.repeat) this.callbacks.onSignal?.(-1);
+          return;
+        }
+        if (e.code === 'KeyX') {
+          if (!e.repeat) this.callbacks.onSignal?.(2);
+          return;
+        }
+        if (e.code === 'KeyL') {
+          if (!e.repeat) this.callbacks.onHeadlights?.();
           return;
         }
         if (e.code === 'Space') {

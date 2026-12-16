@@ -25,6 +25,24 @@ import { EXTRAS } from '../core/extras';
 import type { Walker } from '../world/city';
 import { nextView, settings } from '../core/settings';
 import type { CarModel } from '../world/traffic';
+import type { TurnSignal } from '../world/garage';
+
+export type DriveCameraMode = 'chase' | 'far' | 'hood' | 'cockpit';
+const DRIVE_CAMS: DriveCameraMode[] = ['chase', 'far', 'hood', 'cockpit'];
+const DRIVE_CAM_NAMES: Record<DriveCameraMode, string> = {
+  chase: 'Yaqin kamera',
+  far: 'Uzoq kamera',
+  hood: 'Kapot kamerasi',
+  cockpit: 'Salon (1-shaxs)'
+};
+
+export interface DriveTelemetry {
+  v: number;
+  drift: number;
+  gear: string;
+  rpm: number;
+  signal: TurnSignal;
+}
 import { AdaptiveResolution, Brightness, EnvCapture, GraphicsQuality, ScreenEffects } from '../scene/SceneLight';
 import {
   FlyingItemSpec,
@@ -88,6 +106,10 @@ export interface SceneBridge {
   jump(): void;
   /** Sits down in the car beside the shopper, or gets out */
   toggleCar(): void;
+  /** Swap current car (or spawn & sit in car park) to any BMW/Mercedes model & color */
+  selectCar(model: CarModel, color: string): void;
+  /** Cycle driving camera mode (chase / far / hood / cockpit) */
+  cycleDriveCamera(): void;
   horn(): void;
   setInputEnabled(enabled: boolean): void;
 }
@@ -165,8 +187,10 @@ interface StoreSceneProps {
   onDrive: (model: CarModel | null) => void;
   /** A car whose door can be opened from here */
   onNearCar: (model: CarModel | null) => void;
-  /** Metres a second + drift intensity 0..1, for every picture */
-  onSpeed: (v: number, drift?: number) => void;
+  /** Live driving telemetry (speed, drift, gear, rpm, turn signal) written without React re-renders */
+  onSpeed: (t: DriveTelemetry) => void;
+  /** Toast notification from 3D scene (e.g. camera mode / headlights toggle) */
+  onNotice?: (message: string) => void;
   /** Live traffic & parked car dots shared with Minimap / Full Map */
   mapCarsRef?: React.MutableRefObject<MapCarDot[]>;
   onArrived: () => void;
@@ -210,6 +234,7 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
   onDrive,
   onNearCar,
   onSpeed,
+  onNotice,
   mapCarsRef,
   onArrived,
   onReady,
@@ -239,6 +264,7 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
   const wantsOut = useRef(false);
   /** Looking round from the car, and seconds since the last time */
   const around = useRef({ yaw: 0, pitch: 0, still: 9, back: 5.8 });
+  const driveCamRef = useRef<DriveCameraMode>('chase');
   /** The camera glides from where it was when somebody sits down or gets out */
   const glide = useMemo(() => ({ t: 1, pos: new THREE.Vector3(), q: new THREE.Quaternion() }), []);
   /** How far the camera really is behind the shopper: 0 in the eyes, 1 as far as the chosen view goes */
@@ -372,10 +398,25 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
     onToggleCart,
     onInteractCheckout,
     onEscape,
+    onNotice,
+    onDrive,
     toggleCar,
     sound
   });
-  cbRef.current = { onPickItem, onToggleDoor, onToggleCart, onInteractCheckout, onEscape, toggleCar, sound };
+  cbRef.current = {
+    onPickItem,
+    onToggleDoor,
+    onToggleCart,
+    onInteractCheckout,
+    onEscape,
+    onNotice,
+    onDrive,
+    toggleCar,
+    sound
+  };
+
+  const statusOpenRef = useRef(status.open);
+  statusOpenRef.current = status.open;
 
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -387,6 +428,12 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
     const manager = new InputManager(canvas, {
       onPickCenter: () => {
         if (modeRef.current !== 'shopping') return;
+        // While driving, E toggles right turn signal!
+        if (garage.driving) {
+          const sig = garage.toggleSignal(1);
+          cbRef.current.onNotice?.(sig === 1 ? "O'ng povorotnik yoqildi" : "Povorotnik o'chirildi");
+          return;
+        }
         if (hoveredDoorRef.current) {
           cbRef.current.onToggleDoor(hoveredDoorRef.current);
           return;
@@ -395,8 +442,29 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
           cbRef.current.onPickItem(hoveredItemRef.current);
         }
       },
+      onSignal: (sig) => {
+        if (modeRef.current !== 'shopping' || !garage.driving) return;
+        const next = garage.toggleSignal(sig);
+        if (sig === 2) cbRef.current.onNotice?.(next === 2 ? 'Avariyka yoqildi' : "Avariyka o'chirildi");
+        else cbRef.current.onNotice?.(next === -1 ? 'Chap povorotnik yoqildi' : "Povorotnik o'chirildi");
+      },
+      onHeadlights: () => {
+        if (modeRef.current !== 'shopping' || !garage.driving) return;
+        const cur = garage.driving.headlightsOverride ?? !statusOpenRef.current;
+        const on = garage.toggleHeadlights(cur);
+        cbRef.current.onNotice?.(on ? 'Faralar yoqildi' : "Faralar o'chirildi");
+      },
       onView: () => {
-        if (modeRef.current === 'shopping') nextView();
+        if (modeRef.current !== 'shopping') return;
+        if (garage.driving) {
+          const idx = (DRIVE_CAMS.indexOf(driveCamRef.current) + 1) % DRIVE_CAMS.length;
+          driveCamRef.current = DRIVE_CAMS[idx];
+          around.current.yaw = 0;
+          around.current.pitch = 0;
+          cbRef.current.onNotice?.(`Kamera: ${DRIVE_CAM_NAMES[driveCamRef.current]}`);
+          return;
+        }
+        nextView();
       },
       onHorn: () => {
         if (garage.driving) cbRef.current.sound.playHorn();
@@ -482,6 +550,32 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
       },
       toggleCar() {
         if (modeRef.current === 'shopping') toggleCar();
+      },
+      selectCar(model, color) {
+        if (modeRef.current !== 'shopping') return;
+        if (garage.driving) {
+          garage.swapCar(model, color, garage.driving);
+          cbRef.current.onDrive(model);
+          return;
+        }
+        const target = garage.near(playerPos.current) ?? garage.cars[0];
+        garage.swapCar(model, color, target);
+        startGlide();
+        sound.playCarDoor(false);
+        autoPath.current = [];
+        around.current = { yaw: 0, pitch: 0, still: 9, back: 5.8 };
+        garage.enter(target);
+        nearCar.current = null;
+        onNearCar(null);
+        cbRef.current.onDrive(model);
+      },
+      cycleDriveCamera() {
+        if (modeRef.current !== 'shopping' || !garage.driving) return;
+        const idx = (DRIVE_CAMS.indexOf(driveCamRef.current) + 1) % DRIVE_CAMS.length;
+        driveCamRef.current = DRIVE_CAMS[idx];
+        around.current.yaw = 0;
+        around.current.pitch = 0;
+        cbRef.current.onNotice?.(`Kamera: ${DRIVE_CAM_NAMES[driveCamRef.current]}`);
       },
       horn() {
         if (garage.driving) sound.playHorn();
@@ -635,30 +729,56 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
       garage.drive(
         dt,
         { gas: wantsOut.current ? 0 : move.forward, wheel: move.right, handbrake: wantsOut.current || input.isHandbrakeHeld() },
-        people.current
+        people.current,
+        settings().snow
       );
       playerPos.current.set(car.x, 0, car.z);
-      onSpeed(Math.hypot(car.vx, car.vz) * (car.v < -0.2 ? -1 : 1), car.drift);
+      const spd = Math.hypot(car.vx, car.vz);
+      onSpeed({
+        v: spd * (car.v < -0.2 ? -1 : 1),
+        drift: car.drift,
+        gear: car.gear,
+        rpm: car.rpm,
+        signal: car.signal
+      });
       if (elapsed - edgeTold.current > 6 && layout.collision.atEdge(car.x, car.z, car.size.width / 2 + 0.1)) {
         edgeTold.current = elapsed;
         onMapEdge();
       }
 
-      // Drift-aware chase camera: lags slightly behind heading toward velocity vector so sideways drifts look cinematic!
-      const spd = Math.hypot(car.vx, car.vz);
-      const slipOffset = spd > 3.2 && car.v > 0.5 ? Math.max(-0.42, Math.min(0.42, Math.atan2(car.vLat, Math.max(car.v, 1.5)) * 0.42)) : 0;
-      const goal = car.yaw - Math.PI / 2 + slipOffset + a.yaw;
-      yaw.current += Math.atan2(Math.sin(goal - yaw.current), Math.cos(goal - yaw.current)) * (1 - Math.exp(-(a.still < 0.2 ? 14 : 6.2) * dt));
-      const [bx, bz] = [Math.sin(yaw.current), Math.cos(yaw.current)];
-      let back = 1.2;
-      const most = 5.6 + 0.055 * spd + car.drift * 0.45;
-      while (back < most && layout.collision.openView(car.x + bx * (back + 0.4), car.z + bz * (back + 0.4))) back += 0.4;
-      back = Math.min(back, most);
-      a.back = back < a.back ? back : a.back + (back - a.back) * (1 - Math.exp(-3.5 * dt));
-      const tilt = -0.17 + a.pitch + car.pitch * 0.16;
-      camera.position.set(car.x + bx * a.back, car.y + 1.26 + a.back * Math.sin(-tilt), car.z + bz * a.back);
-      euler.set(tilt, yaw.current, -car.roll * 0.12, 'YXZ');
-      camera.quaternion.setFromEuler(euler);
+      const camMode = driveCamRef.current;
+      const [cf, sf] = [Math.cos(car.yaw), Math.sin(car.yaw)];
+      if (camMode === 'hood' || camMode === 'cockpit') {
+        // 1st-person Hood / Cockpit camera mounted cleanly on the chassis!
+        const forwardOff = camMode === 'hood' ? car.size.length * 0.14 : -car.size.length * 0.04;
+        const sideOff = camMode === 'cockpit' ? -car.size.width * 0.2 : 0; // left-hand driver seat
+        const heightOff = camMode === 'hood' ? 1.12 : 1.18;
+        const lookYaw = car.yaw - Math.PI / 2 + a.yaw;
+        yaw.current = lookYaw;
+        camera.position.set(
+          car.x + forwardOff * cf + sideOff * sf,
+          car.y + heightOff + forwardOff * Math.sin(car.pitch),
+          car.z - forwardOff * sf + sideOff * cf
+        );
+        euler.set((camMode === 'hood' ? -0.05 : -0.03) + a.pitch + car.pitch * 0.45, lookYaw, -car.roll * 0.45, 'YXZ');
+        camera.quaternion.setFromEuler(euler);
+      } else {
+        // Chase / Far Chase drift-aware camera
+        const slipOffset = spd > 3.2 && car.v > 0.5 ? Math.max(-0.42, Math.min(0.42, Math.atan2(car.vLat, Math.max(car.v, 1.5)) * 0.42)) : 0;
+        const goal = car.yaw - Math.PI / 2 + slipOffset + a.yaw;
+        yaw.current += Math.atan2(Math.sin(goal - yaw.current), Math.cos(goal - yaw.current)) * (1 - Math.exp(-(a.still < 0.2 ? 14 : 6.2) * dt));
+        const [bx, bz] = [Math.sin(yaw.current), Math.cos(yaw.current)];
+        let back = 1.2;
+        const baseBack = camMode === 'far' ? 7.8 : 5.5;
+        const most = baseBack + 0.055 * spd + car.drift * 0.45;
+        while (back < most && layout.collision.openView(car.x + bx * (back + 0.4), car.z + bz * (back + 0.4))) back += 0.4;
+        back = Math.min(back, most);
+        a.back = back < a.back ? back : a.back + (back - a.back) * (1 - Math.exp(-3.5 * dt));
+        const tilt = (camMode === 'far' ? -0.22 : -0.17) + a.pitch + car.pitch * 0.16;
+        camera.position.set(car.x + bx * a.back, car.y + (camMode === 'far' ? 1.55 : 1.26) + a.back * Math.sin(-tilt), car.z + bz * a.back);
+        euler.set(tilt, yaw.current, -car.roll * 0.12, 'YXZ');
+        camera.quaternion.setFromEuler(euler);
+      }
       glideOn();
       if (wantsOut.current && spd < 1.2) {
         if (!getOut()) wantsOut.current = false;

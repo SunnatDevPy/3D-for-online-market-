@@ -11,6 +11,17 @@ export interface CarSize {
   track?: number;
 }
 
+export interface TrafficObstacle {
+  x: number;
+  z: number;
+  yaw: number;
+  length: number;
+  width: number;
+}
+
+/** Turn signal state: -1 left, 0 off, 1 right, 2 hazard */
+export type TurnSignal = -1 | 0 | 1 | 2;
+
 /** A car of the car park. The shopper can sit in any of them. */
 export interface OwnCar {
   model: CarModel;
@@ -46,6 +57,18 @@ export interface OwnCar {
   rearDriven: number;
   /** True while handbrake (Space) is pulled */
   handbrake: boolean;
+  /** True while braking (S forward or Space) — lights up red brake lamps */
+  braking: boolean;
+  /** True while reversing — lights up white reverse lamps */
+  reversing: boolean;
+  /** Active turn signal (-1 left, 1 right, 2 hazard, 0 off) */
+  signal: TurnSignal;
+  /** Headlights manual override (null = automatic at night) */
+  headlightsOverride: boolean | null;
+  /** Current gear label: 'R', 'N', '1'..'6' */
+  gear: string;
+  /** Normalized engine RPM 0.14..1.0 for tachometer bar */
+  rpm: number;
   /** Current normalized drift/slide intensity 0..1 (for tire screech, smoke, skidmarks & HUD) */
   drift: number;
   /** Smoothed per-wheel ground heights for each axle*2 wheel [axle0_R, axle0_L, axle1_R, axle1_L, ...] */
@@ -54,8 +77,12 @@ export interface OwnCar {
   wheelLift: number[];
   /** Latest curb impact intensity (0..1) consumed by audio/camera */
   curbBump: number;
+  /** Latest car/wall collision intensity (0..1) consumed by crash audio */
+  crashImpact: number;
   /** Recent rear grip recovery factor 0..1 (prevents abrupt snap when releasing handbrake) */
   rearGrip: number;
+  /** Internal tracker for auto-canceling turn signals after a corner */
+  signalTurned: number;
   size: CarSize;
   home: { x: number; z: number; yaw: number };
   box: AABB2D & { open?: boolean };
@@ -97,6 +124,30 @@ export const CAR_NAMES: Record<CarModel, string> = {
   avtobus: 'Avtobus'
 };
 
+/** Default showroom color for each model when selected from Garage */
+export const DEFAULT_CAR_COLORS: Partial<Record<CarModel, string>> = {
+  bmw_e30: 'henna',
+  bmw_e34: 'gagat',
+  bmw_e38: 'orient',
+  bmw_e39: 'kumushrang',
+  bmw_e46: 'laguna',
+  bmw_e60: 'grafit',
+  bmw_f90: 'marina',
+  bmw_g82: 'yamrang',
+  bmw_x5: 'oqish',
+  bmw_x6: 'mis',
+  amg: 'qizil',
+  g_class: 'yashil',
+  s_class: 'qora',
+  e_class: 'poltat',
+  c_class: 'kok',
+  eqs: 'oq',
+  sport: 'apelsin',
+  poyga: 'limon',
+  kupe: 'apelsin',
+  mercedes: 'kumush'
+};
+
 /** Top speed in metres a second and how hard the engine pulls */
 const ENGINE: Partial<Record<CarModel, [number, number]>> = {
   sport: [24, 8.8],
@@ -119,6 +170,9 @@ const ENGINE: Partial<Record<CarModel, [number, number]>> = {
 const USUAL: [number, number] = [18, 5.4];
 const BACKWARDS = 5.5;
 const BRAKE = 13.5;
+
+/** 6-speed gearbox speed ratios (fractions of car's top speed) */
+const GEAR_THRESHOLDS = [0, 0.22, 0.40, 0.58, 0.75, 0.90, 1.15];
 
 /** RWD / sporty cars that kick out and hold long drifts naturally under throttle */
 const DRIFT_BIAS: Partial<Record<CarModel, number>> = {
@@ -160,12 +214,15 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 export class Garage {
   readonly cars: OwnCar[];
+  readonly sizes: Record<CarModel, CarSize>;
   /** The car the shopper sits in */
   driving: OwnCar | null = null;
   /** Places the traffic must keep free: used while the shopper's car arrives */
   hold: Spot[] = [];
   /** No other car is where the arriving one wants to drive; kept by the street */
   clear = true;
+  /** Live moving traffic cars populated each frame by Outdoors for car-to-car collision */
+  trafficObstacles: TrafficObstacle[] = [];
   private groundAt: (x: number, z: number) => number;
 
   constructor(
@@ -174,6 +231,7 @@ export class Garage {
     sizes: Record<CarModel, CarSize>,
     groundAt?: (x: number, z: number) => number
   ) {
+    this.sizes = sizes;
     this.groundAt = groundAt ?? (() => 0);
     this.cars = parked.map(({ model, color, x, z, yaw }) => {
       const size = sizes[model];
@@ -200,11 +258,19 @@ export class Garage {
         driven: 0,
         rearDriven: 0,
         handbrake: false,
+        braking: false,
+        reversing: false,
+        signal: 0,
+        headlightsOverride: null,
+        gear: 'N',
+        rpm: 0.16,
         drift: 0,
         wheelGround: new Array(wheelCount).fill(Number.isNaN(g0) ? 0 : g0),
         wheelLift: new Array(wheelCount).fill(0),
         curbBump: 0,
+        crashImpact: 0,
         rearGrip: 1,
+        signalTurned: 0,
         size,
         home: { x, z, yaw },
         box: world.addBox(x, z, 0, 0, 0),
@@ -225,6 +291,42 @@ export class Garage {
       car.wheelGround.fill(g);
       car.wheelLift.fill(0);
     }
+  }
+
+  /**
+   * Swap the currently driven car (or nearest parked car) to ANY BMW/Mercedes model & paint color!
+   * Returns the updated car so the caller can enter it immediately if desired.
+   */
+  swapCar(model: CarModel, color: string, targetCar?: OwnCar): OwnCar {
+    const car = targetCar ?? this.driving ?? this.cars[0];
+    const nextSize = this.sizes[model];
+    const wheelCount = nextSize.axles.length * 2;
+    const g = this.groundAt(car.x, car.z);
+    car.model = model;
+    car.color = color;
+    car.size = nextSize;
+    car.wheelGround = new Array(wheelCount).fill(g);
+    car.wheelLift = new Array(wheelCount).fill(0);
+    car.vy = car.vpitch = car.vroll = 0;
+    if (car !== this.driving) this.settle(car);
+    return car;
+  }
+
+  /** Toggle left (-1), right (1) or hazard (2) turn signals on the driven car */
+  toggleSignal(sig: -1 | 1 | 2): TurnSignal {
+    const car = this.driving;
+    if (!car) return 0;
+    car.signal = car.signal === sig ? 0 : sig;
+    car.signalTurned = 0;
+    return car.signal;
+  }
+
+  /** Toggle headlights manually (L key) */
+  toggleHeadlights(currentlyOn: boolean): boolean {
+    const car = this.driving;
+    if (!car) return false;
+    car.headlightsOverride = !currentlyOn;
+    return car.headlightsOverride;
   }
 
   /** Puts the box that stops a walker round the car */
@@ -251,9 +353,16 @@ export class Garage {
       omega: 0,
       steer: 0,
       handbrake: false,
+      braking: false,
+      reversing: false,
+      signal: 0,
+      gear: 'N',
+      rpm: 0.16,
       drift: 0,
       curbBump: 0,
-      rearGrip: 1
+      crashImpact: 0,
+      rearGrip: 1,
+      signalTurned: 0
     });
     car.wheelGround.fill(g);
     car.wheelLift.fill(0);
@@ -306,8 +415,11 @@ export class Garage {
     this.driving = car;
     car.box.open = true; // the driver must not bump into the own car
     car.handbrake = false;
+    car.braking = false;
+    car.reversing = false;
     car.drift = 0;
     car.rearGrip = 1;
+    car.gear = '1';
   }
 
   /** Where the driver stands after getting out: on the left when there is room. null: no room on any side, or still moving */
@@ -324,6 +436,11 @@ export class Garage {
       if (Math.hypot(at.x - p.x, at.z - p.z) < 0.5 && this.world.free(at.x, at.z, 0.34)) {
         car.vx = car.vz = car.v = car.vLat = car.omega = car.steer = car.drift = 0;
         car.handbrake = false;
+        car.braking = false;
+        car.reversing = false;
+        car.signal = 0;
+        car.gear = 'N';
+        car.rpm = 0.16;
         this.driving = null;
         return at;
       }
@@ -333,29 +450,32 @@ export class Garage {
   }
 
   /**
-   * Accurate 2D dynamic tire-slip & drift engine + 4-wheel curb suspension.
+   * Accurate 2D dynamic tire-slip & drift engine + 4-wheel curb suspension + snow grip + traffic collision.
    * people: walkers; the car brakes by itself before it could touch anybody.
    */
-  drive(dt: number, pedals: Pedals, people: ReadonlyArray<Spot>): void {
+  drive(dt: number, pedals: Pedals, people: ReadonlyArray<Spot>, snow = false): void {
     const car = this.driving;
     if (!car) return;
 
     const [top, pull] = ENGINE[car.model] ?? USUAL;
-    const driftFactor = DRIFT_BIAS[car.model] ?? 1.0;
+    const driftFactor = (DRIFT_BIAS[car.model] ?? 1.0) * (snow ? 1.18 : 1.0);
+    const surfaceGrip = snow ? 0.72 : 1.0;
+    const brakeScale = snow ? 0.78 : 1.0;
+
     const { gas, wheel, handbrake } = pedals;
     car.handbrake = handbrake;
     car.curbBump = 0;
+    car.crashImpact = 0;
 
     // Speed-sensitive steering limit: stays generous when counter-steering a drift!
     const speed = Math.hypot(car.vx, car.vz);
     const driftBonus = Math.min(0.22, car.drift * 0.25);
     const maxSteer = clamp(0.66 / (1 + (speed / 12.5) ** 1.45) + driftBonus, 0.22, 0.72);
-    // Snappy steer response (extra crisp when counter-steering)
     const targetSteer = -wheel * maxSteer;
     const steerRate = Math.sign(targetSteer) !== Math.sign(car.steer) ? 14 : 9.5;
     car.steer += (targetSteer - car.steer) * (1 - Math.exp(-steerRate * dt));
 
-    // Sub-step physics at <= 1/90s or 0.16m travel for rock-solid drift & curb accuracy
+    // Sub-step physics at <= 1/90s or 0.16m travel for rock-solid drift, curb & collision accuracy
     const subSteps = Math.max(2, Math.ceil(Math.max(dt / 0.011, (speed * dt) / 0.16)));
     const h = dt / subSteps;
 
@@ -368,6 +488,7 @@ export class Garage {
 
     let accelLongLast = 0;
     let accelLatLast = 0;
+    let isBraking = handbrake;
 
     for (let i = 0; i < subSteps; i++) {
       const fx = Math.cos(car.yaw);
@@ -375,45 +496,40 @@ export class Garage {
       const rx = Math.sin(car.yaw);
       const rz = Math.cos(car.yaw);
 
-      // Decompose world velocity into heading-aligned forward (vLong) & sideways (vLat)
       let vLong = car.vx * fx + car.vz * fz;
       let vLat = car.vx * rx + car.vz * rz;
       const spd = Math.hypot(vLong, vLat);
 
-      // ---- Longitudinal drive / brake / handbrake forces
       let fLong = 0;
       const rollingDrag = 0.65 + 0.016 * spd * spd;
 
       if (handbrake) {
-        // Real handbrake: locks rear wheels.
-        // At moving speeds, moderate rear braking keeps momentum alive so the car slides & drifts!
-        // At parking speeds (< 2.2 m/s), stops cleanly.
-        const hbBrake = spd < 2.2 ? 12.5 : 4.6;
+        isBraking = true;
+        const hbBrake = (spd < 2.2 ? 12.5 : 4.6) * brakeScale;
         if (Math.abs(vLong) > 0.05) {
           fLong -= Math.sign(vLong) * hbBrake;
         } else {
           vLong = 0;
         }
-        // Pressing gas while on handbrake allows RWD power-oversteer / clutch-kick drift sustain!
         if (gas > 0.05 && vLong > -0.2) {
           fLong += pull * 0.58 * gas * Math.max(0, 1 - vLong / top);
         }
       } else if (gas > 0.05) {
         if (vLong < -0.25) {
-          fLong += BRAKE * gas;
+          isBraking = true;
+          fLong += BRAKE * brakeScale * gas;
         } else {
-          // Slight torque boost off the line for snappy launch
           const lowBoost = 1 + 0.25 * Math.exp(-Math.max(0, vLong) / 5.5);
-          fLong += pull * lowBoost * gas * Math.max(0, 1 - vLong / (top * Math.min(1, 0.35 + gas)));
+          fLong += pull * lowBoost * (snow ? 0.86 : 1) * gas * Math.max(0, 1 - vLong / (top * Math.min(1, 0.35 + gas)));
         }
       } else if (gas < -0.05) {
         if (vLong > 0.25) {
-          fLong -= BRAKE * -gas;
+          isBraking = true;
+          fLong -= BRAKE * brakeScale * -gas;
         } else {
           fLong += 5.2 * gas * Math.max(0, 1 - Math.abs(vLong) / BACKWARDS);
         }
       } else {
-        // Gentle engine braking / coasting
         if (Math.abs(vLong) > 0.04) fLong -= Math.sign(vLong) * (1.2 + rollingDrag);
         else vLong = 0;
       }
@@ -422,16 +538,11 @@ export class Garage {
         fLong -= Math.sign(vLong) * (0.014 * vLong * vLong);
       }
 
-      // ---- Dynamic Rear Traction & Handbrake Drift Model
-      // Handbrake drops rear lateral grip sharply; releasing handbrake recovers grip smoothly
-      // so the drift transitions naturally without snapping.
-      const powerSlide = !handbrake && gas > 0.65 && Math.abs(vLat) > 1.8 && vLong > 4.5 && driftFactor > 1.05;
+      const powerSlide = !handbrake && gas > 0.65 && Math.abs(vLat) > (snow ? 1.2 : 1.8) && vLong > 4.2 && driftFactor > 1.05;
       const targetRearGrip = handbrake ? 0.14 / driftFactor : powerSlide ? 0.44 / driftFactor : 1.0;
-      const gripRate = targetRearGrip < car.rearGrip ? 18.0 : 3.2;
+      const gripRate = targetRearGrip < car.rearGrip ? 18.0 : snow ? 2.1 : 3.2;
       car.rearGrip += (targetRearGrip - car.rearGrip) * (1 - Math.exp(-gripRate * h));
 
-      // ---- Front & Rear Tire Slip Angles (2D Bicycle Dynamic Model)
-      // Positive yaw turns left (-right), so front lateral velocity = vLat - omega * lf, rear = vLat + omega * lr
       const vLatF = vLat - car.omega * lf;
       const vLatR = vLat + car.omega * lr;
 
@@ -442,32 +553,26 @@ export class Garage {
         const denom = Math.max(Math.abs(vLong), 1.35);
         const dirSign = vLong >= -0.05 ? 1 : -1;
 
-        // Slip angles (rad)
         const alphaF = Math.atan2(vLatF, denom) + car.steer * dirSign;
         const alphaR = Math.atan2(vLatR, denom);
 
-        // Smooth Pacejka-inspired lateral force saturation
-        const maxLatF = 14.2; // Strong front bite so you can initiate & counter-steer cleanly!
-        const maxLatR = 13.8 * car.rearGrip;
-        const stiffF = 3.2;
-        const stiffR = handbrake ? 1.55 : 3.4;
+        const maxLatF = 14.2 * surfaceGrip;
+        const maxLatR = 13.8 * surfaceGrip * car.rearGrip;
+        const stiffF = snow ? 2.5 : 3.2;
+        const stiffR = handbrake ? 1.55 : snow ? 2.6 : 3.4;
 
         fLatF = -maxLatF * Math.tanh(alphaF * stiffF);
         fLatR = -maxLatR * Math.tanh(alphaR * stiffR);
 
-        // During handbrake initiation with steering input, add natural weight-transfer kick
-        // so tapping Space + A/D immediately swings the tail into a smooth drift!
         if (handbrake && vLong > 3.2 && Math.abs(car.steer) > 0.08) {
           const kick = car.steer * Math.min(1, (vLong - 2.5) / 7.5) * 4.8 * driftFactor;
           car.omega += kick * h;
         }
       } else {
-        // Low-speed parking settle: prevent creeping/oscillation
         vLat *= Math.exp(-16 * h);
         car.omega *= Math.exp(-16 * h);
       }
 
-      // Low-speed kinematic blend (< 3 m/s) for ultra-precise parking maneuverability
       if (spd < 3.0 && !handbrake) {
         const kinBlend = 1 - spd / 3.0;
         const targetOmega = (vLong * Math.tan(car.steer)) / wheelbase;
@@ -475,33 +580,28 @@ export class Garage {
         vLat *= Math.exp(-12 * kinBlend * h);
       }
 
-      // Integrate local velocities & angular velocity (with rigid-body yaw inertia)
       const aLong = fLong + vLat * car.omega;
       const aLat = fLatF + fLatR - vLong * car.omega;
-      // Yaw torque: front lateral force (-right = left) pushes nose left (+omega); rear pushes tail (+right -> -omega)
       const yawInertia = 0.22 * (wheelbase * wheelbase + car.size.width * car.size.width);
       const yawTorque = (-fLatF * lf + fLatR * lr) / yawInertia;
-      const yawDamp = handbrake ? 1.05 : 2.35;
+      const yawDamp = handbrake ? 1.05 : snow ? 1.7 : 2.35;
 
       vLong += aLong * h;
       vLat += aLat * h;
       car.omega += (yawTorque - car.omega * yawDamp) * h;
       car.omega = clamp(car.omega, -3.4, 3.4);
 
-      // Gentle lateral tire friction bleed when drifting
       if (Math.abs(vLat) > 0.05) {
-        const latBleed = handbrake ? 0.55 : 1.3;
+        const latBleed = (handbrake ? 0.55 : 1.3) * surfaceGrip;
         vLat -= Math.sign(vLat) * Math.min(Math.abs(vLat), latBleed * h);
       }
 
-      // Stop completely at tiny speeds with no throttle
       if (Math.abs(gas) <= 0.05 && Math.hypot(vLong, vLat) < 0.08) {
         vLong = 0;
         vLat = 0;
         car.omega = 0;
       }
 
-      // Pedestrian safety auto-braking
       const way = Math.sign(vLong);
       if (way !== 0) {
         for (const p of people) {
@@ -509,12 +609,14 @@ export class Garage {
           const aside = Math.abs((p.x - car.x) * rx + (p.z - car.z) * rz);
           if (ahead > -0.6 && ahead < 30 && aside < car.size.width / 2 + 0.45) {
             const safeMax = Math.sqrt(2 * 13 * Math.max(0, ahead - 0.9));
-            if (Math.abs(vLong) > safeMax) vLong = way * safeMax;
+            if (Math.abs(vLong) > safeMax) {
+              vLong = way * safeMax;
+              isBraking = true;
+            }
           }
         }
       }
 
-      // Convert back to world velocity & integrate pose
       car.yaw += car.omega * h;
       const nfX = Math.cos(car.yaw);
       const nfZ = -Math.sin(car.yaw);
@@ -529,12 +631,8 @@ export class Garage {
       accelLongLast = fLong;
       accelLatLast = fLatF + fLatR;
 
-      // Move + resolve wall/building collisions
       this.moveWithCollision(car, h);
 
-      // Wheel rotation tracking:
-      // Front wheels always roll with longitudinal speed;
-      // Rear wheels LOCK when handbrake is held (no throttle), or spin faster on power-oversteer!
       car.driven += car.v * h;
       if (handbrake && gas <= 0.05) {
         // Rear wheels locked!
@@ -544,19 +642,32 @@ export class Garage {
         car.rearDriven += car.v * (1 + 0.35 * car.drift * Math.max(0, gas)) * h;
       }
 
-      // 4-wheel curb detection & spring-damper chassis suspension
       this.stepSuspension(car, h, accelLongLast, accelLatLast);
     }
 
-    // Compute normalized drift intensity (0..1) from slip angle & lateral speed
+    // Light states
+    car.braking = isBraking;
+    car.reversing = car.v < -0.25 || (gas < -0.1 && Math.abs(car.v) < 0.3);
+
+    // Auto-cancel left/right turn signal after completing a turn
+    if (car.signal === -1 || car.signal === 1) {
+      const turningIntoSignal = car.signal === -1 ? car.steer > 0.18 : car.steer < -0.18;
+      if (turningIntoSignal) car.signalTurned = Math.min(1, car.signalTurned + dt * 2.5);
+      else if (car.signalTurned > 0.45 && Math.abs(car.steer) < 0.08 && Math.abs(car.v) > 2.0) {
+        car.signal = 0;
+        car.signalTurned = 0;
+      }
+    }
+
+    // Compute normalized drift intensity (0..1)
     const finalSpeed = Math.hypot(car.vx, car.vz);
     const slipAngle = finalSpeed > 1.8 ? Math.abs(Math.atan2(car.vLat, Math.max(Math.abs(car.v), 0.6))) : 0;
     const rawDrift =
       finalSpeed > 2.2
         ? clamp(
             Math.max(
-              (Math.abs(car.vLat) - 1.1) / 5.5,
-              handbrake && finalSpeed > 2.8 ? 0.45 + Math.abs(car.vLat) / 7.5 : 0,
+              (Math.abs(car.vLat) - (snow ? 0.85 : 1.1)) / 5.2,
+              handbrake && finalSpeed > 2.8 ? 0.45 + Math.abs(car.vLat) / 7.2 : 0,
               (slipAngle - 0.16) / 0.55
             ),
             0,
@@ -564,6 +675,29 @@ export class Garage {
           )
         : 0;
     car.drift += (rawDrift - car.drift) * (1 - Math.exp(-10 * dt));
+
+    // Compute realistic 6-speed gearbox & tachometer RPM (0.14..1.0)
+    let targetRpm = 0.16;
+    if (car.reversing) {
+      car.gear = 'R';
+      targetRpm = clamp(0.2 + (Math.abs(car.v) / BACKWARDS) * 0.72 + Math.max(0, -gas) * 0.08, 0.18, 0.96);
+    } else if (finalSpeed < 0.35 && gas <= 0.05) {
+      car.gear = 'N';
+      targetRpm = 0.15;
+    } else {
+      const ratio = clamp(Math.max(0, car.v) / top, 0, 1.05);
+      let g = 1;
+      for (let k = 1; k <= 6; k++) {
+        if (ratio >= GEAR_THRESHOLDS[k - 1]) g = k;
+      }
+      car.gear = String(g);
+      const lo = GEAR_THRESHOLDS[g - 1];
+      const hi = GEAR_THRESHOLDS[g];
+      const inGear = clamp((ratio - lo) / Math.max(0.08, hi - lo), 0, 1);
+      const wheelspinBoost = (car.drift * 0.22 + (handbrake && gas > 0.1 ? 0.25 : 0)) * Math.max(0, gas);
+      targetRpm = clamp(0.24 + inGear * 0.7 + wheelspinBoost + Math.max(0, gas) * 0.06, 0.18, 0.99);
+    }
+    car.rpm += (targetRpm - car.rpm) * (1 - Math.exp(-12 * dt));
   }
 
   /** Step passive suspension settle for non-driven cars (e.g. parked or online guests) */
@@ -592,38 +726,31 @@ export class Garage {
       const ax = axles[ai];
       const isFront = ai === axles.length - 1;
       for (const side of [1, -1]) {
-        // side = 1 is RIGHT (+z local in car frame: x = ax*c + tr*s, z = -ax*s + tr*c)
         const wx = car.x + ax * c + side * track * s;
         const wz = car.z - ax * s + side * track * c;
         const rawG = this.groundAt(wx, wz);
         const prevG = car.wheelGround[idx] ?? rawG;
 
-        // Detect curb step UP or drop DOWN on this exact wheel!
         const deltaG = rawG - prevG;
         if (Math.abs(deltaG) > 0.035 && !Number.isNaN(car.y)) {
           const hitSpeed = clamp(speed / 9.0, 0.2, 1.35);
           if (deltaG > 0.035) {
-            // Wheel climbed UP onto a curb (bordyur)!
-            // 1) Tactile vertical bump + pitch/roll impulse on that exact corner
             const jolt = deltaG * (2.6 + 2.4 * hitSpeed);
             car.vy += jolt * 0.48;
             car.vpitch += (isFront ? 1 : -1) * jolt * 0.62;
             car.vroll += (side > 0 ? -1 : 1) * jolt * 1.15;
 
-            // 2) Real curb resistance: gently scrubs speed when tire climbs the 12cm lip
             const scrub = speed < 2.2 ? 0.86 : 0.945;
             car.vx *= scrub;
             car.vz *= scrub;
             car.v *= scrub;
 
-            // 3) Subtle steering tug toward the wheel that struck the curb!
             if (isFront && speed > 1.2) {
               car.omega += -side * 0.14 * hitSpeed;
             }
 
             car.curbBump = Math.max(car.curbBump, clamp(0.32 + hitSpeed * 0.55, 0.3, 1));
           } else {
-            // Wheel dropped OFF a curb down onto asphalt
             const drop = Math.abs(deltaG) * (1.8 + 1.5 * hitSpeed);
             car.vy -= drop * 0.35;
             car.vpitch -= (isFront ? 1 : -1) * drop * 0.42;
@@ -632,7 +759,6 @@ export class Garage {
           }
         }
 
-        // Fast tire compliance (wheels climb the curb over ~0.04s instead of teleporting)
         const tireSmooth = Number.isNaN(car.y) ? 1 : 1 - Math.exp(-36 * dt);
         const wG = prevG + (rawG - prevG) * tireSmooth;
         car.wheelGround[idx] = wG;
@@ -665,17 +791,14 @@ export class Garage {
     const rightAvg = rightSum / (wheelTotal / 2);
     const leftAvg = leftSum / (wheelTotal / 2);
 
-    // Terrain-induced chassis plane + dynamic acceleration squat / brake dive / cornering roll
     const terrainPitch = Math.atan2(frontAvg - rearAvg, wheelbase);
     const terrainRoll = Math.atan2(leftAvg - rightAvg, track * 2);
     const dynPitch = clamp(accelLong * 0.0042, -0.045, 0.038);
-    // Turning left (fLat < 0, accelerating left) leans body outward to the right (+roll)
     const dynRoll = clamp(-accelLat * 0.0068, -0.085, 0.085);
 
     const targetPitch = clamp(terrainPitch + dynPitch, -0.18, 0.18);
     const targetRoll = clamp(terrainRoll + dynRoll, -0.22, 0.22);
 
-    // Spring-damper integration (feels planted, responsive & never oscillates!)
     const kY = 85;
     const cY = 14.5;
     car.vy += ((targetY - car.y) * kY - car.vy * cY) * dt;
@@ -691,8 +814,6 @@ export class Garage {
     car.vroll += ((targetRoll - car.roll) * kR - car.vroll * cR) * dt;
     car.roll = clamp(car.roll + car.vroll * dt, -0.26, 0.26);
 
-    // Compute per-wheel local vertical travel relative to the tilted chassis!
-    // So when a single wheel climbs a curb, that exact wheel articulates up into its arch cleanly.
     let wi = 0;
     for (let ai = 0; ai < axles.length; ai++) {
       const ax = axles[ai];
@@ -714,6 +835,7 @@ export class Garage {
     const far = car.size.length / 2 - r;
     let [px, pz, spin] = [0, 0, 0];
 
+    // 1) Static world + buildings + trees + NO_CARS zones
     for (const u of [far, 0, -far]) {
       const [ax, az] = [car.x + u * c, car.z - u * s];
       let at = this.world.resolve(ax, az, r);
@@ -730,21 +852,72 @@ export class Garage {
       spin += (u * (-s * dx - c * dz)) / (2 * far * far);
     }
 
+    // 2) Live traffic car-to-car collisions (3-disc vs other car OBB!)
+    for (const other of this.trafficObstacles) {
+      if (Math.abs(other.x - car.x) > 10 || Math.abs(other.z - car.z) > 10) continue;
+      const [oc, os] = [Math.cos(other.yaw), Math.sin(other.yaw)];
+      const hl = other.length / 2;
+      const hw = other.width / 2;
+      for (const u of [far, 0, -far]) {
+        const [ax, az] = [car.x + u * c, car.z - u * s];
+        const rx = ax - other.x;
+        const rz = az - other.z;
+        const lx = rx * oc - rz * os;
+        const lz = rx * os + rz * oc;
+        const clx = clamp(lx, -hl, hl);
+        const clz = clamp(lz, -hw, hw);
+        const dlx = lx - clx;
+        const dlz = lz - clz;
+        const dist = Math.hypot(dlx, dlz);
+        if (dist < r) {
+          let nlx = 1;
+          let nlz = 0;
+          let push = r - dist;
+          if (dist > 1e-5) {
+            nlx = dlx / dist;
+            nlz = dlz / dist;
+          } else {
+            const penX = hl - Math.abs(lx);
+            const penZ = hw - Math.abs(lz);
+            if (penX < penZ) {
+              nlx = lx >= 0 ? 1 : -1;
+              nlz = 0;
+              push = penX + r;
+            } else {
+              nlx = 0;
+              nlz = lz >= 0 ? 1 : -1;
+              push = penZ + r;
+            }
+          }
+          const dx = (nlx * oc + nlz * os) * push;
+          const dz = (-nlx * os + nlz * oc) * push;
+          if (Math.abs(dx) > Math.abs(px)) px = dx;
+          if (Math.abs(dz) > Math.abs(pz)) pz = dz;
+          spin += (u * (-s * dx - c * dz)) / (2 * far * far);
+        }
+      }
+    }
+
     if (px || pz) {
       car.x += px;
       car.z += pz;
-      car.yaw += clamp(spin * 0.45, -0.05, 0.05);
-      // Project velocity along impact wall so the car slides cleanly instead of teleporting/sticking
+      car.yaw += clamp(spin * 0.45, -0.055, 0.055);
       const len = Math.hypot(px, pz);
       if (len > 1e-6) {
         const nx = px / len;
         const nz = pz / len;
         const vn = car.vx * nx + car.vz * nz;
         if (vn < 0) {
-          car.vx -= nx * vn * 1.12;
-          car.vz -= nz * vn * 1.12;
-          car.vx *= 0.88;
-          car.vz *= 0.88;
+          const impact = clamp(Math.abs(vn) / 14, 0, 1);
+          if (impact > 0.14) {
+            car.crashImpact = Math.max(car.crashImpact, impact);
+            car.vpitch -= impact * 1.4;
+            car.vroll += (Math.random() - 0.5) * impact * 1.6;
+          }
+          car.vx -= nx * vn * 1.22;
+          car.vz -= nz * vn * 1.22;
+          car.vx *= 0.84;
+          car.vz *= 0.84;
         }
       }
       const wentX = (car.x - x0) / Math.max(dt, 1e-4);

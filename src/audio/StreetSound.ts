@@ -277,4 +277,37 @@ export class StreetSound {
     osc.start(now);
     osc.stop(now + 0.16);
   }
+
+  /** Metallic crunch + low thump when colliding with a traffic car or barrier */
+  crash(impact: number): void {
+    if (impact < 0.14) return;
+    const now = this.ctx.currentTime;
+    const mag = Math.min(1, impact);
+    // Low chassis thud
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(140 + mag * 40, now);
+    osc.frequency.exponentialRampToValueAtTime(32, now + 0.18);
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(0.0001, now);
+    og.gain.linearRampToValueAtTime(mag * 0.42, now + 0.01);
+    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    osc.connect(og).connect(this.muffle);
+    osc.start(now);
+    osc.stop(now + 0.24);
+    // Short filtered crunch noise
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noise;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 680 + mag * 500;
+    f.Q.value = 1.4;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.0001, now);
+    ng.gain.linearRampToValueAtTime(mag * 0.3, now + 0.008);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+    n.connect(f).connect(ng).connect(this.muffle);
+    n.start(now, Math.random());
+    n.stop(now + 0.22);
+  }
 }

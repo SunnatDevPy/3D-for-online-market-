@@ -24,9 +24,12 @@ import { EXPOSURE, GraphicsQuality, TONE_MAPPING } from './scene/SceneLight';
 import { FlyingItemSpec } from './r3f/GltfProductCache';
 import { CART_SLOT_COUNT, TrolleyVisualItem } from './r3f/GroundedTrolley';
 import { buildStoreLayoutData, ItemPlacement, StoreLayoutResult, topPiece } from './r3f/StoreLayoutData';
-import { HoverTargetState, SceneBridge, StoreScene } from './r3f/StoreScene';
+import { DriveTelemetry, HoverTargetState, SceneBridge, StoreScene } from './r3f/StoreScene';
 import { PosMonitorCanvas } from './r3f/StoreTextures';
 import { CityMap, MiniMap, MINIMAP_SIZES } from './ui/CityMap';
+import { GarageModal } from './ui/GarageModal';
+import type { Place } from './world/city';
+import { CAR_NAMES } from './world/garage';
 import type { MapCarDot } from './scene/Outdoors';
 import { OnlinePanel } from './ui/OnlinePanel';
 import { RotatePhone } from './ui/RotatePhone';
@@ -87,10 +90,11 @@ export const App: React.FC = () => {
     lastQty: '',
     runningTotal: 0
   });
-  /** Which of the two maps is open */
-  const [panel, setPanel] = useState<'online' | 'city' | null>(null);
+  /** Which overlay modal/panel is open */
+  const [panel, setPanel] = useState<'online' | 'city' | 'garage' | null>(null);
   const panelRef = useRef(panel);
   panelRef.current = panel;
+  const [gpsTarget, setGpsTarget] = useState<Place | null>(null);
   const [minimapSize, setMinimapSize] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem('minimap_size'));
@@ -451,15 +455,36 @@ export const App: React.FC = () => {
   const [driving, setDriving] = useState<CarModel | null>(null);
   const [nearCar, setNearCar] = useState<CarModel | null>(null);
   const speedRef = useRef<HTMLElement | null>(null);
+  const gearRef = useRef<HTMLElement | null>(null);
+  const rpmRef = useRef<HTMLElement | null>(null);
+  const sigLeftRef = useRef<HTMLElement | null>(null);
+  const sigRightRef = useRef<HTMLElement | null>(null);
   const driftRef = useRef<HTMLElement | null>(null);
-  const handleSpeed = useCallback((v: number, drift = 0) => {
-    const text = String(Math.round(Math.abs(v) * 3.6));
+  const handleSpeed = useCallback((t: DriveTelemetry) => {
+    const text = String(Math.round(Math.abs(t.v) * 3.6));
     if (speedRef.current && speedRef.current.textContent !== text) speedRef.current.textContent = text;
+    if (gearRef.current && gearRef.current.textContent !== t.gear) gearRef.current.textContent = t.gear;
+    if (rpmRef.current) {
+      const pct = Math.round(Math.max(0.08, Math.min(1, t.rpm)) * 100);
+      rpmRef.current.style.width = `${pct}%`;
+      rpmRef.current.dataset.zone = t.rpm > 0.86 ? 'red' : t.rpm > 0.66 ? 'amber' : 'ok';
+    }
+    if (sigLeftRef.current) sigLeftRef.current.classList.toggle('is-on', t.signal === -1 || t.signal === 2);
+    if (sigRightRef.current) sigRightRef.current.classList.toggle('is-on', t.signal === 1 || t.signal === 2);
     if (driftRef.current) {
-      const active = drift > 0.24 && Math.abs(v) > 2.4;
+      const active = t.drift > 0.24 && Math.abs(t.v) > 2.4;
       driftRef.current.classList.toggle('is-active', active);
     }
   }, []);
+
+  const handleArriveGps = useCallback(
+    (place: Place) => {
+      setGpsTarget((cur) => (cur?.id === place.id ? null : cur));
+      sound.playPaymentSuccess();
+      pushToast(`Manzilga yetib keldingiz: ${place.name}`, 'success');
+    },
+    [pushToast, sound]
+  );
 
   const handleResizeMinimap = useCallback((delta: -1 | 1) => {
     setMinimapSize((prev) => {
@@ -473,7 +498,7 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  // Global hotkeys: M toggles Full City Map, 9 shrinks Minimap, 0 enlarges Minimap
+  // Global hotkeys: M toggles Full City Map, G toggles Garage picker, 9 shrinks Minimap, 0 enlarges Minimap
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (mode !== 'shopping' || settingsRef.current) return;
@@ -483,6 +508,11 @@ export const App: React.FC = () => {
       if (e.code === 'KeyM' && !e.repeat) {
         e.preventDefault();
         setPanel((p) => (p === 'city' ? null : 'city'));
+        return;
+      }
+      if (e.code === 'KeyG' && !e.repeat) {
+        e.preventDefault();
+        setPanel((p) => (p === 'garage' ? null : 'garage'));
         return;
       }
       if ((e.code === 'Digit9' || e.code === 'Numpad9') && !e.repeat) {
@@ -595,10 +625,11 @@ export const App: React.FC = () => {
             onInteractCheckout={handleInteractCheckout}
             onEscape={handleEscape}
             driving={driving}
-            paused={settingsOpen || panel === 'city'}
+            paused={settingsOpen || panel === 'city' || panel === 'garage'}
             onDrive={setDriving}
             onNearCar={setNearCar}
             onSpeed={handleSpeed}
+            onNotice={pushToast}
             mapCarsRef={mapCarsRef}
             onArrived={handleArrived}
             onReady={handleSceneReady}
@@ -629,18 +660,41 @@ export const App: React.FC = () => {
                 shop={getShopAssets().data}
                 carsRef={mapCarsRef}
                 open={panel === 'city'}
+                driving={Boolean(driving)}
+                gpsTarget={gpsTarget}
                 onToggle={() => setPanel((p) => (p === 'city' ? null : 'city'))}
                 onWalk={(place) => {
                   setPanel(null);
+                  setGpsTarget(place);
                   bridgeRef.current?.walkTo(place);
                   pushToast(`${place.name}: boryapmiz`, 'info');
+                }}
+                onSetGps={(place) => {
+                  setPanel(null);
+                  setGpsTarget(place);
+                  pushToast(`GPS marshrut: ${place.name}`, 'success');
+                }}
+                onClearGps={() => {
+                  setGpsTarget(null);
+                  pushToast('GPS marshrut bekor qilindi', 'info');
+                }}
+              />
+              <GarageModal
+                shop={getShopAssets().data}
+                currentModel={driving}
+                open={panel === 'garage'}
+                onToggle={() => setPanel((p) => (p === 'garage' ? null : 'garage'))}
+                onSelect={(model, color) => {
+                  setPanel(null);
+                  bridgeRef.current?.selectCar(model, color);
+                  pushToast(`${CAR_NAMES[model]} tayyor!`, 'success');
                 }}
               />
             </>
           )
         }
         miniMap={
-          layout && panel !== 'city' ? (
+          layout && panel !== 'city' && panel !== 'garage' ? (
             <MiniMap
               online={online}
               shop={getShopAssets().data}
@@ -648,6 +702,9 @@ export const App: React.FC = () => {
               sizeIndex={minimapSize}
               driving={Boolean(driving)}
               touchEnabled={touchEnabled}
+              gpsTarget={gpsTarget}
+              onClearGps={() => setGpsTarget(null)}
+              onArriveGps={handleArriveGps}
               onResize={handleResizeMinimap}
               onOpenFullMap={() => setPanel('city')}
             />
@@ -692,8 +749,13 @@ export const App: React.FC = () => {
         driving={driving}
         nearCar={nearCar}
         speedRef={speedRef}
+        gearRef={gearRef}
+        rpmRef={rpmRef}
+        sigLeftRef={sigLeftRef}
+        sigRightRef={sigRightRef}
         driftRef={driftRef}
         onToggleCar={() => bridgeRef.current?.toggleCar()}
+        onCycleDriveCam={() => bridgeRef.current?.cycleDriveCamera()}
         onHorn={() => bridgeRef.current?.horn()}
         onTouchHandbrake={(active) => bridgeRef.current?.setTouchHandbrake(active)}
         onSkipArrival={handleArrived}
