@@ -362,11 +362,11 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
                   </span>
                   <div className="speed-name">{CAR_NAMES[driving]}</div>
                   {onCycleDriveCam && (
-                    <button type="button" className="hover-cta-btn is-plain is-compact" id="car-cam-btn" title="Kamera (V)" onClick={stop(onCycleDriveCam)}>
+                    <button type="button" className="drive-mini-btn" id="car-cam-btn" title="Kamera (V)" onClick={stop(onCycleDriveCam)}>
                       Kamera <Key>V</Key>
                     </button>
                   )}
-                  <button type="button" className="hover-cta-btn is-plain is-compact" id="car-exit-btn" onClick={stop(onToggleCar)}>
+                  <button type="button" className="drive-mini-btn" id="car-exit-btn" onClick={stop(onToggleCar)}>
                     Tushish <Key>F</Key>
                   </button>
                 </div>

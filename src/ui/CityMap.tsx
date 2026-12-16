@@ -120,7 +120,18 @@ export const MiniMap: React.FC<{
     return line([{ x: qx, z: qz }, ...path]);
   }, [gpsTarget, qx, qz]);
 
+  const [compactScreen, setCompactScreen] = useState(
+    () => typeof window !== 'undefined' && (window.innerWidth <= 900 || window.innerHeight <= 500)
+  );
+  useEffect(() => {
+    const onResize = () => setCompactScreen(window.innerWidth <= 900 || window.innerHeight <= 500);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   const preset = MINIMAP_SIZES[Math.max(0, Math.min(MINIMAP_SIZES.length - 1, sizeIndex))];
+  // Ultra-compact 78px corner radar on phones/small screens so it never crowds the 3D view
+  const boxPx = touchEnabled || compactScreen ? 78 : preset.px;
   const span = driving ? preset.span * 1.26 : preset.span;
   const half = span / 2;
   const viewBox = `${(snap.x - half).toFixed(1)} ${(snap.z - half).toFixed(1)} ${span.toFixed(1)} ${span.toFixed(1)}`;
@@ -139,7 +150,7 @@ export const MiniMap: React.FC<{
   return (
     <div
       className={`minimap-wrap${touchEnabled ? ' is-touch' : ''}${driving ? ' is-driving' : ''}`}
-      style={{ width: `${preset.px}px` }}
+      style={{ width: `${boxPx}px` }}
     >
       {gpsTarget && (
         <div className="minimap-gps-pill" id="minimap-gps-pill">
@@ -157,8 +168,8 @@ export const MiniMap: React.FC<{
         </div>
       )}
 
-      <div className="minimap-card-inner" id="minimap-card" style={{ width: `${preset.px}px` }} aria-label="Mini xarita">
-        <div className="minimap-viewport" style={{ width: `${preset.px}px`, height: `${preset.px}px` }} onClick={stop(onOpenFullMap)}>
+      <div className="minimap-card-inner" id="minimap-card" style={{ width: `${boxPx}px` }} aria-label="Mini xarita">
+        <div className="minimap-viewport" style={{ width: `${boxPx}px`, height: `${boxPx}px` }} onClick={stop(onOpenFullMap)}>
           <svg className="minimap-svg" viewBox={viewBox} role="img" aria-label="Mini xarita">
             <g transform={mapRot}>
               <Streets shop={shop} />

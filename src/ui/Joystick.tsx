@@ -10,14 +10,15 @@ export const Joystick: React.FC<{ onMove: (right: number, forward: number, sprin
 
   const follow = (e: React.PointerEvent) => {
     const r = base.current!.getBoundingClientRect();
+    const reach = Math.max(24, Math.min(REACH, r.width * 0.38));
     const dx = e.clientX - (r.left + r.width / 2);
     const dy = e.clientY - (r.top + r.height / 2);
     const far = Math.hypot(dx, dy) || 1;
-    const k = Math.min(far, REACH) / far;
+    const k = Math.min(far, reach) / far;
     knob.current!.style.transform = `translate3d(${dx * k}px, ${dy * k}px, 0)`;
-    const push = Math.min(far, REACH) / REACH;
+    const push = Math.min(far, reach) / reach;
     if (push < 0.14) onMove(0, 0, false);
-    else onMove((dx * k) / REACH, (-dy * k) / REACH, push > 0.88);
+    else onMove((dx * k) / reach, (-dy * k) / reach, push > 0.88);
   };
   const release = () => {
     if (pointer.current === null) return;

@@ -3095,6 +3095,9 @@ button:focus-visible {
 
 /* Mobile Driving Steering & Pedal Controls */
 .touch-steer-pad {
+  position: fixed;
+  left: max(22px, calc(var(--safe-left) + 14px));
+  bottom: max(22px, calc(var(--safe-bottom) + 16px));
   display: flex;
   align-items: center;
   gap: 10px;
@@ -3106,6 +3109,19 @@ button:focus-visible {
   align-items: flex-end;
   gap: 8px;
   pointer-events: auto;
+}
+
+.touch-drive-pedals .touch-jump-btn {
+  position: static !important;
+  right: auto !important;
+  bottom: auto !important;
+  flex-shrink: 0;
+}
+
+/* Hide touch overlay cleanly whenever a modal or drawer is open */
+#ui-root:has(.full-map-backdrop, .modal-backdrop, .drawer-backdrop) .touch-layer {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .touch-pedal-btn {
@@ -3150,5 +3166,430 @@ button:focus-visible {
   .minimap-wrap {
     bottom: auto;
     top: max(106px, calc(var(--safe-top) + 102px));
+  }
+}
+
+
+/* ==================== Ultra-Compact Mobile HUD (Phone Portrait & Landscape) ==================== */
+.drive-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.drive-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+@media (max-width: 900px), (max-height: 500px), (pointer: coarse) {
+  /* Phones don't have keyboards — hide all shortcut keycaps */
+  .key,
+  .desktop-hint,
+  .mini-cart,
+  .hud-brand {
+    display: none !important;
+  }
+
+  /* Single ultra-slim top bar (~34px tall) */
+  .hud-top {
+    top: max(6px, var(--safe-top)) !important;
+    left: max(8px, var(--safe-left)) !important;
+    right: max(8px, var(--safe-right)) !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 4px !important;
+  }
+
+  .hud-left-cluster,
+  .hud-right-cluster {
+    gap: 4px !important;
+    flex-wrap: nowrap !important;
+  }
+
+  .hud-chip {
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 8px !important;
+    border-radius: 10px !important;
+    font-size: 12px !important;
+    gap: 4px !important;
+  }
+
+  .hud-tools {
+    height: 32px !important;
+    border-radius: 10px !important;
+  }
+
+  .tool-btn {
+    width: 32px !important;
+    height: 32px !important;
+  }
+
+  .cart-btn {
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 9px !important;
+    border-radius: 10px !important;
+    gap: 5px !important;
+    font-size: 12px !important;
+  }
+
+  .cart-count-badge {
+    min-width: 18px !important;
+    height: 18px !important;
+    font-size: 11px !important;
+  }
+
+  /* Hide verbose button words on phones so everything stays icon-clean on 1 line */
+  .online-word,
+  .city-word,
+  .guide-kassa-btn > span:nth-child(2) {
+    display: none !important;
+  }
+
+  /* Tiny unobtrusive corner radar minimap on phones */
+  .minimap-wrap {
+    top: max(44px, calc(var(--safe-top) + 42px)) !important;
+    left: max(8px, var(--safe-left)) !important;
+    bottom: auto !important;
+    gap: 4px !important;
+  }
+
+  .minimap-card-inner {
+    border-radius: 12px !important;
+    border-width: 1.5px !important;
+  }
+
+  .minimap-bar {
+    display: none !important;
+  }
+
+  .minimap-north {
+    top: 4px !important;
+    right: 4px !important;
+    width: 16px !important;
+    height: 16px !important;
+    font-size: 9px !important;
+    line-height: 16px !important;
+  }
+
+  .minimap-gps-pill {
+    padding: 3px 6px !important;
+    font-size: 10px !important;
+    border-radius: 8px !important;
+    max-width: 148px;
+  }
+
+  /* Compact toasts (never giant banners blocking the road) */
+  .toast-container {
+    top: max(44px, calc(var(--safe-top) + 42px)) !important;
+    gap: 4px !important;
+  }
+
+  .toast-item {
+    padding: 5px 10px !important;
+    font-size: 11.5px !important;
+    border-radius: 9px !important;
+  }
+
+  /* Sleek compact speedometer pill when driving on phone */
+  .dock {
+    bottom: max(12px, var(--safe-bottom)) !important;
+    max-width: calc(100vw - 16px) !important;
+  }
+
+  .speed-card {
+    padding: 5px 9px 5px !important;
+    gap: 4px !important;
+    border-radius: 12px !important;
+    background: rgba(16, 19, 25, 0.84) !important;
+    backdrop-filter: blur(6px);
+  }
+
+  .speed-main-row {
+    gap: 7px !important;
+  }
+
+  .speed-name {
+    display: none !important;
+  }
+
+  .sig-arrow:not(.is-on) {
+    display: none !important;
+  }
+
+  .gear-pill {
+    min-width: 22px !important;
+    height: 22px !important;
+    font-size: 12px !important;
+    border-radius: 6px !important;
+  }
+
+  .speed-now b {
+    font-size: 19px !important;
+    min-width: 2ch !important;
+  }
+
+  .speed-now span {
+    font-size: 10px !important;
+  }
+
+  .drift-badge {
+    padding: 2px 6px !important;
+    font-size: 9.5px !important;
+  }
+
+  .drive-mini-btn {
+    padding: 4px 7px !important;
+    font-size: 11px !important;
+    border-radius: 7px !important;
+  }
+
+  .rpm-track {
+    height: 3.5px !important;
+  }
+
+  /* Compact hover / car-enter cards on phone */
+  .hover-card,
+  .checkout-banner {
+    min-width: 0 !important;
+    max-width: calc(100vw - 24px) !important;
+    padding: 6px 10px !important;
+    gap: 8px !important;
+    border-radius: 12px !important;
+  }
+
+  .hover-card .thumb {
+    width: 38px !important;
+    height: 38px !important;
+  }
+
+  .hover-name {
+    font-size: 13px !important;
+  }
+
+  .hover-price {
+    font-size: 15px !important;
+  }
+
+  .hover-cat {
+    font-size: 11px !important;
+  }
+
+  /* Make "O'tirish" button stay visible on car card on touchscreens */
+  #car-card .hover-cta-btn {
+    display: inline-flex !important;
+    padding: 6px 10px !important;
+    font-size: 12px !important;
+  }
+
+  /* Smaller, translucent mobile touch controls -> 85%+ clear 3D view! */
+  .touch-layer {
+    padding: 0 max(10px, var(--safe-right)) max(12px, var(--safe-bottom)) max(10px, var(--safe-left)) !important;
+  }
+
+  .joystick-zone {
+    left: max(12px, calc(var(--safe-left) + 6px)) !important;
+    bottom: max(12px, calc(var(--safe-bottom) + 6px)) !important;
+  }
+
+  .joystick-base {
+    width: 86px !important;
+    height: 86px !important;
+    background: rgba(15, 17, 22, 0.34) !important;
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.45) !important;
+  }
+
+  .joystick-knob {
+    width: 36px !important;
+    height: 36px !important;
+  }
+
+  .touch-actions {
+    right: max(12px, calc(var(--safe-right) + 6px)) !important;
+    bottom: max(12px, calc(var(--safe-bottom) + 6px)) !important;
+    gap: 8px !important;
+  }
+
+  .touch-steer-pad {
+    left: max(10px, calc(var(--safe-left) + 4px)) !important;
+    bottom: max(12px, calc(var(--safe-bottom) + 6px)) !important;
+    gap: 6px !important;
+  }
+
+  .touch-drive-pedals {
+    gap: 5px !important;
+  }
+
+  .touch-drive-pedals .touch-jump-btn {
+    width: 36px !important;
+    height: 36px !important;
+  }
+
+  .touch-pedal-btn {
+    border-width: 1.5px !important;
+    border-radius: 12px !important;
+    font-size: 10.5px !important;
+    opacity: 0.86;
+  }
+
+  .touch-pedal-btn.is-steer {
+    width: 48px !important;
+    height: 44px !important;
+    font-size: 18px !important;
+  }
+
+  .touch-pedal-btn.is-gas {
+    width: 52px !important;
+    height: 54px !important;
+  }
+
+  .touch-pedal-btn.is-brake {
+    width: 50px !important;
+    height: 42px !important;
+  }
+
+  .touch-drift-btn {
+    min-width: 48px !important;
+    height: 42px !important;
+    padding: 0 8px !important;
+    font-size: 10px !important;
+    border-width: 1.5px !important;
+    opacity: 0.88;
+  }
+
+  .touch-jump-btn {
+    right: 68px !important;
+    bottom: 8px !important;
+    width: 42px !important;
+    height: 42px !important;
+  }
+
+  .touch-pick-btn {
+    width: 60px !important;
+    height: 60px !important;
+    font-size: 10.5px !important;
+  }
+
+  /* Compact landing / welcome screen on phones */
+  .title-overlay {
+    padding: max(12px, var(--safe-top)) max(14px, var(--safe-right)) max(14px, var(--safe-bottom)) max(14px, var(--safe-left)) !important;
+  }
+
+  .title-main h1 {
+    font-size: 24px !important;
+    margin-bottom: 4px !important;
+  }
+
+  .title-sub {
+    font-size: 13px !important;
+    margin-bottom: 10px !important;
+    line-height: 1.35 !important;
+  }
+
+  .title-name {
+    gap: 4px !important;
+    margin-bottom: 10px !important;
+    font-size: 12.5px !important;
+  }
+
+  .title-name input {
+    height: 38px !important;
+    font-size: 14px !important;
+  }
+
+  .title-name small,
+  .title-tips,
+  .title-note {
+    display: none !important;
+  }
+
+  .title-cta {
+    min-height: 42px !important;
+    padding: 9px 16px !important;
+    font-size: 14.5px !important;
+  }
+
+  .title-settings {
+    min-height: 36px !important;
+    font-size: 13px !important;
+    padding: 4px 10px !important;
+  }
+
+  /* Compact Garage & Full Map modals on phone */
+  .garage-card,
+  .full-map-card {
+    border-radius: 14px !important;
+    max-height: 92vh !important;
+  }
+
+  .full-map-head {
+    padding: 10px 12px !important;
+  }
+
+  .full-map-title b {
+    font-size: 14px !important;
+  }
+
+  .full-map-title span {
+    display: none !important;
+  }
+
+  .garage-colors {
+    padding: 8px 12px !important;
+    gap: 6px !important;
+  }
+
+  .paint-swatch {
+    width: 20px !important;
+    height: 20px !important;
+  }
+
+  .garage-scroll {
+    padding: 10px 12px 14px !important;
+    gap: 12px !important;
+  }
+
+  .garage-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)) !important;
+    gap: 6px !important;
+  }
+
+  .garage-item {
+    padding: 8px 9px !important;
+    gap: 7px !important;
+  }
+
+  .garage-info b {
+    font-size: 12.5px !important;
+  }
+
+  .garage-info small {
+    font-size: 10px !important;
+  }
+
+  .garage-go {
+    display: none !important;
+  }
+}
+
+@media (max-width: 680px) {
+  /* Portrait phone: keep cart total compact & lift speedometer cleanly above bottom pedals */
+  .cart-total-text {
+    display: none !important;
+  }
+
+  .dock {
+    bottom: max(76px, calc(var(--safe-bottom) + 72px)) !important;
   }
 }
