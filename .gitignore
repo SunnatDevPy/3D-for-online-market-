@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+# Excel'da tannarx bor: git va saytga kirmasin
+*.xlsx
+*.xls
+# Test va Blender oraliq fayllari
+test-results/
+playwright-report/
+blender/build/
+*.blend1
+*.log
