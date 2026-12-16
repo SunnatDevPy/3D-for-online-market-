@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import type { ItemPlacement, PriceTagPlacement } from '../r3f/StoreLayoutData';
-import { formatUzs } from '../integrations/posContract';
+import type { ItemPlacement, PiecePlacement } from '../r3f/StoreLayoutData';
 import { getShopAssets } from './assets';
 import { getShopMaterials } from './materials';
 
@@ -26,7 +25,7 @@ const ModelBatch: React.FC<BatchProps> = ({ model, items, takenUids, registerPic
     g.setIndex(src.index);
     g.setAttribute(
       'aLight',
-      new THREE.InstancedBufferAttribute(new Float32Array(items.flatMap((i) => i.light ?? [1, 1, 1, 1])), 4)
+      new THREE.InstancedBufferAttribute(new Float32Array(items.flatMap((i) => i.light)), 4)
     );
     return g;
   }, [items, model]);
@@ -36,7 +35,7 @@ const ModelBatch: React.FC<BatchProps> = ({ model, items, takenUids, registerPic
     const p = new THREE.Vector3();
     const q = new THREE.Quaternion();
     return items.map((i) =>
-      new THREE.Matrix4().compose(p.fromArray(i.position), q.fromArray(i.quaternion ?? [0, 0, 0, 1]), ONE)
+      new THREE.Matrix4().compose(p.fromArray(i.position), q.fromArray(i.quaternion), ONE)
     );
   }, [items]);
 
@@ -63,7 +62,6 @@ export const ModelProducts: React.FC<Omit<BatchProps, 'model'>> = ({ items, ...r
   const groups = useMemo(() => {
     const m = new Map<string, ItemPlacement[]>();
     for (const it of items) {
-      if (!it.model) continue;
       const list = m.get(it.model);
       if (list) list.push(it);
       else m.set(it.model, [it]);
@@ -79,89 +77,10 @@ export const ModelProducts: React.FC<Omit<BatchProps, 'model'>> = ({ items, ...r
   );
 };
 
-const TAG_W = 0.105;
-const TAG_H = 0.05;
-const COLS = 9; // keeps the picture below 4096 px, the limit of many phones
-const CELL_W = 420;
-const CELL_H = 200;
+const NONE = new Set<string>();
+const ignore = () => {};
 
-/** Small white shelf tags: one texture and one draw call for the whole shop. */
-export const ShelfTags: React.FC<{ tags: PriceTagPlacement[] }> = ({ tags }) => {
-  const built = useMemo(() => {
-    const rows = Math.ceil(tags.length / COLS);
-    const canvas = document.createElement('canvas');
-    canvas.width = COLS * CELL_W;
-    canvas.height = rows * CELL_H;
-    const c = canvas.getContext('2d')!;
-    c.fillStyle = '#f6f6f3';
-    c.fillRect(0, 0, canvas.width, canvas.height);
-
-    const pos: number[] = [];
-    const uv: number[] = [];
-    const idx: number[] = [];
-    tags.forEach((t, i) => {
-      const x0 = (i % COLS) * CELL_W;
-      const y0 = Math.floor(i / COLS) * CELL_H;
-      c.textAlign = 'left';
-      c.fillStyle = '#2b2b2b';
-      let size = 34;
-      do {
-        c.font = `600 ${size}px Arial, sans-serif`;
-        size -= 1;
-      } while (c.measureText(t.product.name).width > CELL_W - 40 && size > 16);
-      c.fillText(t.product.name, x0 + 20, y0 + 48, CELL_W - 40);
-      c.fillStyle = '#111111';
-      c.font = '800 64px Arial, sans-serif';
-      const price = formatUzs(t.product.price).replace(" so'm", '');
-      c.fillText(price, x0 + 20, y0 + 122);
-      const unitX = x0 + 32 + c.measureText(price).width;
-      c.font = '600 26px Arial, sans-serif';
-      c.fillText(`so'm/${t.product.unit}`, unitX, y0 + 120, x0 + CELL_W - 12 - unitX);
-      c.font = '500 24px Arial, sans-serif';
-      c.fillStyle = '#555555';
-      c.fillText(`PLU ${t.product.plu}`, x0 + 20, y0 + 172);
-      for (let b = 0, bx = x0 + 200; bx < x0 + CELL_W - 24; b++) {
-        const w = 2 + ((i * 7 + b * 5) % 4);
-        if (b % 2 === 0) c.fillRect(bx, y0 + 142, w, 38);
-        bx += w;
-      }
-
-      // text runs to the reader's right: towards +z on a fridge that looks to -x
-      const dir = t.rotationY > 0 ? -1 : 1;
-      const [x, y, z] = t.position;
-      const k = pos.length / 3;
-      for (const [sz, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-        pos.push(x, y + (sy * TAG_H) / 2, z + (dir * sz * TAG_W) / 2);
-        const m = 3; // keep clear of the neighbouring tag
-        uv.push(
-          (x0 + (sz < 0 ? m : CELL_W - m)) / canvas.width,
-          1 - (y0 + (sy < 0 ? CELL_H - m : m)) / canvas.height
-        );
-      }
-      idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
-    });
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 8;
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geometry.setIndex(idx);
-    return { texture, geometry };
-  }, [tags]);
-
-  useEffect(
-    () => () => {
-      built.texture.dispose();
-      built.geometry.dispose();
-    },
-    [built]
-  );
-
-  return (
-    <mesh name="ShelfTags" geometry={built.geometry}>
-      <meshBasicMaterial map={built.texture} color="#d8d8d8" />
-    </mesh>
-  );
-};
+/** Garlands and the like: drawn like products, but the pointer goes through them. */
+export const Decor: React.FC<{ pieces: PiecePlacement[] }> = ({ pieces }) => (
+  <ModelProducts items={pieces as ItemPlacement[]} takenUids={NONE} registerPickMesh={ignore} unregisterPickMesh={ignore} />
+);

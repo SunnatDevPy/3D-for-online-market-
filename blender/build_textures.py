@@ -36,22 +36,25 @@ def smooth(a, b, x):
 
 
 def mix(a, b, t):
-    return a + (b - a) * t[..., None]
+    return a + (b - a) * (t[..., None] if np.ndim(t) else t)
 
 
 def rgb(c):
     return np.array(c, np.float32) / 255.0
 
 
-def save(name, arr):
+def save(name, arr, alpha=None):
     arr = np.clip(arr, 0, 1)
     if arr.ndim == 2:
         arr = np.repeat(arr[..., None], 3, 2)
     h, w = arr.shape[:2]
     px = np.ones((h, w, 4), np.float32)
     px[..., :3] = arr[..., :3]
-    img = bpy.data.images.new(name, w, h, alpha=False)
+    if alpha is not None:
+        px[..., 3] = alpha
+    img = bpy.data.images.new(name, w, h, alpha=alpha is not None)
     img.colorspace_settings.name = 'Non-Color'
+    img.alpha_mode = 'CHANNEL_PACKED'
     img.pixels.foreach_set(px.ravel())
     img.filepath_raw = os.path.join(BUILD, name + '.png')
     img.file_format = 'PNG'
@@ -177,63 +180,137 @@ def blobs(n, count, seed, rmin=.6, stretch=1.0):
 
 
 def pavement():
-    """Evening pavement with trodden snow, 2.4 x 2.4 m."""
+    """Pavement tiles, 2.4 x 2.4 m, rough grey granite, and asphalt."""
     n = 1024
     yy, xx = np.mgrid[0:n, 0:n]
     q = n // 4
     g = 1 - smooth(1.5, 4, np.minimum(np.minimum(xx % q, q - xx % q), np.minimum(yy % q, q - yy % q)))
-    c = np.broadcast_to(rgb((96, 97, 99)), (n, n, 3)) * (1 + .10 * noise(n, n, 1.0, seed=71) + .07 * noise(n, n, .4, seed=72))[..., None]
-    c = mix(c, rgb((48, 48, 50)), g * .8)
-    sn = noise(n, n, 1.5, seed=73) + .35 * noise(n, n, .7, seed=74)
-    c = mix(c, rgb((214, 220, 230)), smooth(.1, 1.0, sn) * .92)
-    save('pavement', c * (1 - .05 * np.clip(noise(n, n, .8, seed=75), -2, 2))[..., None])
-    c = np.broadcast_to(rgb((62, 63, 66)), (n, n, 3)) * (1 + .22 * noise(n, n, .25, seed=76) + .05 * noise(n, n, 1.6, seed=77))[..., None]
-    c = mix(c, rgb((206, 212, 222)), smooth(1.0, 1.9, noise(n, n, 1.6, seed=78) + .3 * noise(n, n, .6, seed=79)) * .85)
-    save('granite', c)
+    tone = np.random.default_rng(70).normal(0, .045, (4, 4))[yy // q, xx // q]
+    c = np.broadcast_to(rgb((172, 168, 160)), (n, n, 3)) * (1 + tone + .035 * noise(n, n, 1.0, seed=71) + .05 * noise(n, n, .4, seed=72))[..., None]
+    save('pavement', mix(c, rgb((112, 108, 102)), g * .75))
+    save('granite', np.broadcast_to(rgb((150, 149, 147)), (n, n, 3)) * (1 + .13 * noise(n, n, .25, seed=76) + .03 * noise(n, n, 1.6, seed=77))[..., None])
+    c = np.broadcast_to(rgb((92, 93, 96)), (n, n, 3)) * (1 + .12 * noise(n, n, .25, seed=78) + .06 * noise(n, n, 1.7, seed=79))[..., None]
+    save('asphalt', c)
+
+
+
+def grass():
+    """Mown lawn, 3 x 3 m."""
+    n = 1024
+    blades = noise(n, n, .35, stretch=(1.0, 2.2), seed=81)
+    patch = noise(n, n, 2.0, seed=82)
+    c = np.broadcast_to(rgb((84, 122, 46)), (n, n, 3)) * (1 + .26 * blades + .10 * patch)[..., None]
+    save('grass', mix(c, rgb((132, 148, 70)), np.clip(.16 + .12 * patch, 0, .5)))
+
+
+def leaves():
+    """Four leafy twigs, each on a quarter of the sheet, with transparency."""
+    n, k = 1024, 512
+    rng = np.random.default_rng(64)
+    c = np.broadcast_to(rgb((70, 106, 38)), (n, n, 3)).copy()
+    al = np.zeros((n, n), np.float32)
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+
+    def leaf(px, py, ang, ln, tone, box):
+        r = int(ln) + 2
+        x0, x1, y0, y1 = max(int(px) - r, box[0] + 6), min(int(px) + r, box[0] + k - 6), max(int(py) - r, box[1] + 6), min(int(py) + r, box[1] + k - 6)
+        if x1 <= x0 or y1 <= y0:
+            return
+        dx, dy = xx[y0:y1, x0:x1] - px, yy[y0:y1, x0:x1] - py
+        u, v = (dx * np.cos(ang) + dy * np.sin(ang)) / ln, (-dx * np.sin(ang) + dy * np.cos(ang)) / ln
+        half = .30 * np.sqrt(np.clip(u, 0, 1)) * np.clip(1 - u, 0, 1) ** .62 * 1.55
+        m = np.clip((half - np.abs(v)) * ln / 1.2 + .5, 0, 1) * (u > 0) * (u < 1)
+        shade = tone * (1 + .16 * np.sign(v) * np.sign(np.cos(ang)) - .10 * (np.abs(v) < .02))
+        col = rgb((104, 146, 52)) * shade[..., None]
+        c[y0:y1, x0:x1] = mix(c[y0:y1, x0:x1], col, m)
+        al[y0:y1, x0:x1] = np.maximum(al[y0:y1, x0:x1], m)
+
+    for bx, by in ((0, 0), (k, 0), (0, k), (k, k)):
+        items = []
+        for _ in range(9):                                       # twigs from the middle outwards
+            a0, ln = rng.uniform(0, 2 * np.pi), rng.uniform(120, 190)
+            for t in np.linspace(.12, 1, 13):
+                items.append((bx + k / 2 + np.cos(a0) * ln * t, by + k / 2 + np.sin(a0) * ln * t, a0 + rng.normal(0, .9), rng.uniform(38, 62)))
+        rng.shuffle(items)
+        for i, (px, py, ang, ln) in enumerate(items):
+            leaf(px, py, ang, ln, .55 + .65 * i / len(items) + rng.normal(0, .07), (bx, by))
+    save('leaves', c, al)
 
 
 def backdrop():
-    """The other side of the street at dusk: sky, houses with lit windows, bare trees."""
-    h, w = 512, 2048
-    rng = np.random.default_rng(81)
+    """The whole sky: left to right all the way round, bottom to top from the horizon to overhead."""
+    h, w = 1024, 4096
     yy, xx = np.mgrid[0:h, 0:w]
     v = yy / h
-    c = mix(np.broadcast_to(rgb((74, 84, 112)), (h, w, 3)).copy(), rgb((22, 30, 54)), smooth(.12, .95, v))
-    c *= (1 + .05 * noise(h, w, 1.8, (1, 3), 82))[..., None]
-    x = 0
-    while x < w:
-        bw, bh = int(rng.integers(130, 260)), int(rng.integers(170, 330))
-        tone = rgb((34, 37, 46)) * rng.uniform(.75, 1.25)
-        c[:bh, x:x + bw] = tone
-        c[bh - 5:bh, x:x + bw] = rgb((150, 158, 176))            # snow on the roof
-        for wy in range(64, bh - 30, 34):
-            for wx in range(x + 12, min(x + bw, w) - 22, 30):
-                if rng.random() < .78:
-                    lit = rng.random()
-                    col = rgb((236, 186, 112)) * rng.uniform(.55, .95) if lit < .34 else rgb((150, 176, 206)) * .5 if lit < .40 else tone * .55
-                    c[wy:wy + 20, wx:wx + 15] = col
-                    c[wy:wy + 20, wx + 7:wx + 8] = tone * .6
-        if rng.random() < .7:                                    # shop on the ground floor
-            c[14:44, x + 10:x + bw - 12] = rgb((206, 176, 126)) * rng.uniform(.35, .8)
-            c[46:56, x + 10:x + bw - 12] = rgb((90, 40, 44)) if rng.random() < .5 else rgb((40, 70, 100))
-        x += bw + int(rng.integers(0, 26))
+    c = mix(np.broadcast_to(rgb((200, 222, 240)), (h, w, 3)).copy(), rgb((62, 122, 198)), smooth(0, .75, v) ** .8)
+    for k, (cover, high) in enumerate(((.15, .15), (.45, .40))):            # two banks of summer clouds
+        nz = noise(h, w, 1.95, (.25, .55), 81 + k) * .95 + noise(h, w, 1.35, (.25, .45), 91 + k, 10) * .22
+        lit = np.clip(.5 + .5 * (nz - np.roll(nz, -10, 0)) * 2.2, 0, 1)
+        m = smooth(cover, cover + .75, nz) * np.exp(-((v - high) / .17) ** 2)
+        c = mix(c, mix(np.broadcast_to(rgb((206, 216, 230)), (h, w, 3)), rgb((255, 254, 250)), lit), m * .93)
 
-    def branch(px, py, a, ln, wd):
-        if ln < 5:
-            return
-        ex, ey = px + np.cos(a) * ln, py + np.sin(a) * ln
-        k = int(ln * 2)
-        for t in np.linspace(0, 1, k):
-            ax, ay, r = int(px + (ex - px) * t), int(py + (ey - py) * t), max(1, int(wd * (1 - .3 * t)))
-            if 0 <= ay < h and r <= ax < w - r:
-                c[max(ay - r // 2, 0):ay + (r + 1) // 2, ax - r // 2:ax + (r + 1) // 2] = rgb((18, 18, 24))
-        for d in (-.45, .38, rng.uniform(-.2, .2)):
-            branch(ex, ey, a + d + rng.uniform(-.15, .15), ln * rng.uniform(.62, .78), wd * .66)
-
-    for tx in (210, 760, 1290, 1830):
-        branch(tx, 0, np.pi / 2, 82, 9)
-    c[:14] = rgb((120, 126, 140)) * (1 + .1 * noise(14, w, 1, seed=83))[..., None]
+    def ridge(seed, base, amp, beta):
+        return (base + amp * noise(4, w, beta, (1, 40), seed)[0])[None, :]
+    snow = ridge(101, .078, .020, 1.5)                                       # the mountains beyond the city
+    c = mix(c, mix(np.broadcast_to(rgb((150, 172, 200)), (h, w, 3)), rgb((232, 238, 246)), smooth(-.022, 0, v - snow) * .8), smooth(.0022, 0, v - snow) * .75)
+    for seed, base, amp, col in ((103, .036, .006, (138, 160, 158)), (104, .024, .006, (108, 136, 110))):
+        c = mix(c, rgb(col) * (1 + .05 * noise(h, w, .8, seed=seed + 9))[..., None], smooth(.002, 0, v - ridge(seed, base, amp, .9)))
     save('backdrop', c)
+
+
+def wicker():
+    """Woven willow, 0.3 x 0.3 m."""
+    n = 512
+    yy, xx = np.mgrid[0:n, 0:n] / n
+    k, m = 8, 16
+    row = (yy * m).astype(int)
+    phase = np.sin(np.pi * (xx * k * 2 + row % 2))
+    across = np.sin(np.pi * ((yy * m) % 1))
+    hgt = across * (.62 + .38 * phase)
+    tone = noise(n, n, 1.2, (4, 1), 91) * .10 + np.random.default_rng(5).random(m)[row] * .22
+    c = rgb((188, 128, 66)) * (.28 + .80 * np.clip(hgt, 0, 1) + tone)[..., None]
+    save('wicker', c)
+
+
+def ornament():
+    """Blue star tiles of the kitchen wall, 0.4 x 0.4 m."""
+    n = 1024
+    yy, xx = (np.mgrid[0:n, 0:n] + .5) / n
+    c = np.broadcast_to(rgb((206, 218, 228)), (n, n, 3)).copy()
+    for q in range(2):
+        for sx, sy in ((0, 0), (.5, .5)) if q else ((.5, 0), (0, .5)):
+            dx, dy = (xx - sx + .5) % 1 - .5, (yy - sy + .5) % 1 - .5
+            r, a = np.hypot(dx, dy), np.arctan2(dy, dx)
+            star = r * (1 + .16 * np.cos(8 * a))
+            petal = np.abs(np.cos(4 * a)) * smooth(.06, .10, r) * (1 - smooth(.20, .22, r))
+            dark, mid = rgb((26, 66, 128)), rgb((76, 132, 184))
+            c = mix(c, mid if q else dark, (np.abs(star - .24) < .012) * .95)
+            c = mix(c, dark if q else mid, (np.abs(star - .30) < .006) * .9)
+            c = mix(c, dark, (petal > .55) * .9)
+            c = mix(c, rgb((180, 150, 84)) if q else mid, (1 - smooth(.05, .055, star)) * .95)
+            c = mix(c, rgb((240, 244, 246)), (1 - smooth(.022, .026, r)))
+    g = np.minimum(np.minimum(xx % .5, .5 - xx % .5), np.minimum(yy % .5, .5 - yy % .5))
+    save('ornament', mix(c, rgb((150, 158, 164)), 1 - smooth(.002, .005, g)))
+
+
+def concrete():
+    """Grey-beige plaster panels behind the till, 2.4 x 2.4 m."""
+    n = 1024
+    c = np.broadcast_to(rgb((178, 173, 165)), (n, n, 3)) * (1 + .030 * noise(n, n, 1.9, (1, 1), 95) + .020 * noise(n, n, 1.1, (1, 1), 96))[..., None]
+    c = mix(c, rgb((132, 127, 120)), smooth(2.0, 2.9, noise(n, n, .7, (1, 1.4), 97, lo=20)) * .55)
+    c = mix(c, rgb((206, 202, 194)), smooth(1.0, 2.2, noise(n, n, 1.5, (2.2, 1), 98)) * .35)
+    save('concrete', c)
+
+
+def subway():
+    """White bevelled brick tiles, 0.6 x 0.6 m."""
+    n = 1024
+    yy, xx = (np.mgrid[0:n, 0:n] + .5) / n
+    row = (yy * 8).astype(int)
+    u, v = (xx * 4 + (row % 2) * .5) % 1, (yy * 8) % 1
+    e = np.minimum(np.minimum(u, 1 - u) * .15, np.minimum(v, 1 - v) * .075)
+    c = np.broadcast_to(rgb((226, 224, 216)), (n, n, 3)) * np.where(v > .80, 1.05, np.where(v < .20, .86, .97))[..., None]
+    save('subway', mix(c, rgb((150, 148, 142)), 1 - smooth(.0016, .003, e)))
 
 
 def copy_sheet(name):
@@ -318,12 +395,18 @@ def cheese(kind, n, sd, base, soft, fine):
     col = np.broadcast_to(base, (n, n, 3)) * (1 + .035 * soft + .015 * fine)[..., None]
     if kind == 'marble':
         v = noise(n, n, 1.7, (1, 1), sd + 60)
-        col = mix(col, np.clip(base * np.array([.98, .62, .42], np.float32), 0, 1), smooth(-.25, .35, np.sin(v * 3.4)) * .85)
-    elif kind in ('holes', 'small'):
+        col = mix(col, np.clip(base * np.array([.98, .62, .42], np.float32), 0, 1), smooth(-.45, .75, np.sin(v * 5.2 + 1.5 * soft)) * .62)
+    elif kind in ('holes', 'small', 'plain'):
         idx, hh, d = blobs(n, 70 if kind == 'holes' else 260, sd + 61, .25)
         rnd = np.random.default_rng(sd).random(idx.max() + 1)[idx]
-        hole = (1 - smooth(.50, .62, d)) * (rnd > (.35 if kind == 'holes' else .72))
-        col = mix(col, base * np.array([.74, .62, .42], np.float32), hole * .9)
+        cut = rnd > dict(holes=.62, small=.80, plain=.93)[kind]
+        size = .34 + .26 * np.random.default_rng(sd + 5).random(idx.max() + 1)[idx]     # eyes of different sizes
+        hole = (1 - smooth(size - .05, size + .03, d)) * cut
+        # an eye is a smooth bowl: dark under its upper lip, light on the lower one
+        up = np.gradient(np.where(cut, np.clip(d / size, 0, 1), 1.0), axis=0) * n / 9
+        col = mix(col, base * np.array([.80, .68, .46], np.float32), hole * .85)
+        col = col * (1 + np.clip(up, -1, 1) * .30 * hole)[..., None]
+        col = col * (1 + .10 * np.exp(-((d - size - .05) / .05) ** 2) * cut)[..., None]
     elif kind == 'nuts':
         idx, hh, d = blobs(n, 120, sd + 61, .4)
         rnd = np.random.default_rng(sd).random(idx.max() + 1)[idx]
@@ -354,6 +437,16 @@ def product_cell(i, s):
         h += 1.5 * smooth(0.55, 1, wr) + 0.5 * soft
         col = mix(col, np.ones(3), smooth(0.72, 1, wr) * 0.28)
         rough[:] = 0.24
+    elif look == 'rulet':                              # rolled meat that shows through cloudy film
+        fib = noise(n, n, 1.4, (3.0, 1.0), sd + 5)
+        col *= (.92 + .16 * fib + .12 * soft)[..., None]
+        col = mix(col, rgb((226, 204, 180)), smooth(.5, 1.5, noise(n, n, 1.5, (2.2, 1), sd + 6)) * .75)
+        col = mix(col, base * .42, smooth(1.0, 2.2, -soft) * .6)
+        wr = np.clip(ridged(sd + 2, (1.0, 2.6)), -1, 1)
+        film = .30 + .16 * smooth(-.6, 1.2, noise(n, n, 1.6, (1, 1), sd + 9)) + .34 * smooth(.62, 1, wr)
+        col = mix(col, np.broadcast_to(rgb((232, 228, 220)), col.shape), np.clip(film, 0, .85))
+        h += 1.6 * smooth(.55, 1, wr) + .9 * soft + .4 * fine
+        rough[:] = .21
     elif look == 'smoked':
         col *= (1 + 0.16 * soft + 0.06 * fine)[..., None]
         col = mix(col, base * 0.42, smooth(0.7, 2.3, soft) * 0.6)
@@ -407,6 +500,89 @@ def product_cell(i, s):
         else:
             h += .5 * fine + .5 * soft
             rough[:] = .34
+    elif look == 'crust':
+        # darker on top, pale near the bottom seam, a little flour
+        col *= (1 + .10 * soft + .05 * fine)[..., None]
+        top = smooth(SIDE[1], SIDE[3], yy) if s['shape'] in ('bun', 'pillow') else .5 + .5 * np.sin(2 * np.pi * (xx - SIDE[0]) / (SIDE[2] - SIDE[0]))
+        top = np.where(yy < SIDE[1], 1 - .6 * smooth(.55, 1.0, np.hypot((xx - CAP_B[0]) / CAP_B[2], (yy - CAP_B[1]) / CAP_B[2])), top) if s['shape'] in ('bun', 'pillow') else top
+        pale = np.minimum(base * np.array([1.12, 1.22, 1.35], np.float32), 1)
+        col = mix(col, pale, (1 - smooth(.0, .55, top)) * .75)
+        col = mix(col, base * np.array([.66, .52, .42], np.float32), smooth(.65, 1.05, top + .16 * soft) * .65)
+        h += 1.2 * fine + .8 * soft
+        rough[:] = .46
+        if s['shape'] in ('bun', 'pillow') and i % 2 == 0:
+            seeds = smooth(1.9, 2.3, noise(n, n, .3, (1, 1), sd + 7, lo=30, hi=80)) * smooth(.6, .8, top)
+            col = mix(col, rgb((240, 226, 190)), seeds * .9)
+            h += 3 * seeds
+        if s.get('bag'):                               # clear bag around the loaf
+            wr = np.clip(ridged(sd + 2, (1.0, 2.0)), -1, 1)
+            g = smooth(.60, 1, wr)
+            col = mix(col, np.ones(3), g * .26 + .05)
+            h = h * .4 + 1.9 * g
+            rough[:] = .17
+    elif look in ('patir', 'pizza'):
+        col *= (1 + .08 * soft + .05 * fine)[..., None]
+        dx, dy = (xx - CAP_B[0]) / CAP_B[2], (yy - CAP_B[1]) / CAP_B[2]
+        r, th = np.hypot(dx, dy), np.arctan2(dy, dx)
+        disc = yy < SIDE[1] - .01
+        if look == 'patir':
+            brown = base * np.array([.60, .44, .32], np.float32)
+            rim = np.exp(-((r - .80) / .13) ** 2)
+            col = np.where(disc[..., None], mix(mix(col, np.minimum(base * 1.18, 1), .6), brown, rim * (.62 + .2 * soft)), mix(col, np.minimum(base * 1.15, 1), .5))
+            dots = np.zeros((n, n), np.float32)        # marks of the stamp
+            for rr, k in ((.0, 1), (.14, 6), (.27, 12), (.41, 18)):
+                for q in range(k):
+                    a = 2 * np.pi * q / k
+                    dots = np.maximum(dots, 1 - smooth(.016, .034, np.hypot(dx - rr * np.cos(a), dy - rr * np.sin(a))))
+            dots *= disc
+            col = mix(col, brown * .7, dots * .75)
+            h += 1.2 * fine + 1.5 * soft - 5 * dots
+            seeds = smooth(1.9, 2.3, noise(n, n, .3, (1, 1), sd + 7, lo=30, hi=80)) * disc * smooth(.45, .6, r)
+            col = mix(col, rgb((244, 232, 198)), seeds * .9)
+            rough[:] = .42
+        else:
+            inside = disc & (r < .84)
+            red = np.broadcast_to(rgb((176, 52, 24)), col.shape) * (1 + .15 * soft)[..., None]
+            cheese_ = smooth(-.3, .5, noise(n, n, 1.4, (1, 1), sd + 3))
+            t = mix(red, rgb((238, 196, 110)), cheese_ * .85)
+            for q in range(7):
+                a, rr = q * 2.4, .16 + .075 * q
+                t = mix(t, rgb((150, 40, 32)), (1 - smooth(.13, .16, np.hypot(dx - rr * np.cos(a), dy - rr * np.sin(a)))) * .9)
+            t = mix(t, rgb((70, 108, 44)), smooth(1.9, 2.4, noise(n, n, .5, (1, 1), sd + 5, lo=14)) * .9)
+            col = np.where(inside[..., None], t, col)
+            h += np.where(inside, 3 * cheese_, 1.0 * fine)
+            rough[:] = .36
+    elif look == 'eggs':
+        gx, gz = s['grid']
+        u, v = (xx - SIDE[0]) / (SIDE[2] - SIDE[0]), (yy - SIDE[1]) / (SIDE[3] - SIDE[1])
+        iu, iv = np.clip((u * gx).astype(int), 0, gx - 1), np.clip((v * gz).astype(int), 0, gz - 1)
+        d = np.hypot((u * gx) % 1 - .5, (v * gz) % 1 - .5)
+        rnd = np.random.default_rng(sd).random((gz, gx))[iv, iu]
+        shell = mix(np.broadcast_to(rgb((226, 178, 138)), col.shape), rgb((238, 206, 174)), rnd) * (1 + .03 * fine - .9 * smooth(.2, .5, d) ** 2 * .5)[..., None]
+        egg = (1 - smooth(.40, .44, d)) * ((u > 0) & (u < 1) & (v > 0) & (v < 1))
+        col = mix(col * (.80 + .07 * fine)[..., None], shell, egg)
+        h += 1.4 * fine * (1 - egg)
+        rough = np.where(egg > .5, .42, .85).astype(np.float32)
+        if s.get('label'):                             # lid of clear plastic with a paper label
+            wr = smooth(.75, 1, np.clip(ridged(sd + 2, (1.0, 1.6)), -1, 1))
+            col = mix(col, np.ones(3), wr * .22)
+            rough[:] = .16
+    elif look == 'chili':
+        col *= (1 + .16 * soft + .05 * fine)[..., None]
+        q = (yy - SIDE[1]) / (SIDE[3] - SIDE[1])
+        col = mix(col, base * .45, smooth(.5, 2, soft) * .6)
+        col = mix(col, rgb((112, 92, 44)), 1 - smooth(.10, .20, q))
+        rough[:] = .30
+    elif look == 'leaf':
+        col *= (1 + .16 * soft + .08 * fine)[..., None]
+        u, v = (xx - .5) * 2, (yy - SIDE[1]) / (SIDE[3] - SIDE[1]) - .30
+        vein = np.abs(u) < .02
+        for k in (.55, 1.4, -.5):
+            vein |= np.abs(v - np.abs(u) * k) < .012
+        col = mix(col, rgb((150, 186, 110)), vein * .7)
+        red = np.hypot(xx - CAP_A[0], yy - CAP_A[1]) < CAP_A[2] * 1.1
+        col = np.where(red[..., None], rgb((190, 26, 22)), col)
+        rough[:] = .40
     else:
         f = food(look, n, sd, base, soft, fine, ridged)
         if f is not None:
@@ -434,6 +610,9 @@ def product_cell(i, s):
     if s.get('label', '').startswith('w_'):          # sticker in a corner of the tray lid
         lw, lh = .42 * (x1 - x0), .44 * (y1 - y0)
         paste(col, load_label(s['label']), x1 - lw - .05 * n, y0 + .03 * n, x1 - .05 * n, y0 + .03 * n + lh, rough, .5, h)
+    elif look == 'eggs' and s.get('label'):
+        w = x1 - x0
+        paste(col, load_label(s['label'])[:, :500], x0 + .30 * w, y0 + .26 * (y1 - y0), x0 + .70 * w, y0 + .74 * (y1 - y0), rough, .4, h)
     elif s.get('label') and not s['label'].startswith('weigh'):
         f0, f1 = s.get('band') or ((0.12, 0.88) if s['shape'] in ('jar',) else (0.24, 0.72))
         paste(col, load_label(s['label']), x0, y0 + f0 * (y1 - y0), x1, y0 + f1 * (y1 - y0), rough, 0.34, h)
@@ -449,12 +628,12 @@ def product_cell(i, s):
         r = np.hypot(dx, dy)
         th = np.arctan2(dy, dx)
         m = r < 1.12
-        if s['shape'] in ('roll', 'loaf', 'ball') and s.get('power', 0) < 5:
+        if s['shape'] in ('roll', 'loaf', 'ball') and s.get('power', 0) < 5 and look != 'crust':
             # gathered casing: radial folds that fade towards the rim
             wob = 2.2 * noise(n, n, 1.8, (1, 1), sd + 20 + which)
             folds = np.sin(th * 17 + wob) * 0.6 + np.sin(th * 29 - wob * 1.7) * 0.4
             fade = smooth(0.02, 0.14, r) * (1 - smooth(0.55, 1.0, r))
-            amp = {'film': 7.0, 'salami': 5.0, 'net': 3.0}.get(look, 5.0)
+            amp = {'film': 7.0, 'rulet': 8.0, 'salami': 5.0, 'net': 3.0}.get(look, 5.0)
             hh = h + amp * folds * fade
             h = np.where(m, hh, h)
             shade = 1 + 0.13 * folds * fade - 0.28 * (1 - smooth(0.0, 0.20, r))
@@ -478,7 +657,7 @@ def product_cell(i, s):
                 col = np.where(m[..., None], meat, col)
                 h = np.where(m, 1.6 * smooth(0.6, 1, ridged(sd + 33, (1, 1))), h)
             # metal clip
-            clip = (np.abs(dx) < 0.16) & (np.abs(dy) < 0.055) & (s['atlas'] == 'products')
+            clip = (np.abs(dx) < 0.16) & (np.abs(dy) < 0.055) & (s['atlas'] in ('products', 'rulet'))
             col = np.where(clip[..., None], rgb((196, 198, 202)), col)
         if s.get('cap') and which == 0:
             lb = load_label(s['cap'])
@@ -543,8 +722,9 @@ def atlas(sheet):
     save(sheet + '_nr', nr)
 
 
-JOBS = dict(wood=wood, floor=floor, pavement=pavement, backdrop=backdrop, awning=lambda: copy_sheet('awning'), meat=meat_sheet,
-            **{k: (lambda k=k: atlas(k)) for k in ('products', 'dairy', 'cheese', 'fresh')})
+JOBS = dict(wood=wood, floor=floor, pavement=pavement, grass=grass, backdrop=backdrop, leaves=leaves, awning=lambda: copy_sheet('awning'), meat=meat_sheet,
+            **{k: (lambda k=k: atlas(k)) for k in ('products', 'dairy', 'cheese', 'fresh', 'dry', 'bread', 'rulet')},
+            wicker=wicker, ornament=ornament, concrete=concrete, subway=subway)
 # optional names after "--" rebuild only those sheets
 for job in (sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else [j for j in JOBS if j != 'meat']):
     JOBS[job]()

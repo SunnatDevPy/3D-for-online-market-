@@ -149,8 +149,89 @@ add('fresh',
 add('meat', dict(key='h_qoy', of='g_qoyson', shape='sdf', base=(206, 150, 132)), dict(key='h_son', of='g_tashqison', shape='sdf', base=(186, 112, 96)),
     dict(key='h_qol', of='g_qollahm', shape='sdf', base=(186, 112, 96)), dict(key='g_tovuq', shape='sdf', base=(232, 196, 160)))
 
+# ---------------------------------------------------------------- dry shelf (docs/namuna/08-kassa-va-quruq-polka.jpg)
+def pbox(key, dims, base, **kw):
+    return dict(dict(key=key, shape='box', dims=dims, look='plain', rough=.38, base=base, label=key, band=(0, 1), top=key), **kw)
+
+
+def pjar(key, r, h, base, lid, **kw):
+    return dict(dict(key=key, shape='jar', dims=(r, h), look='jar', base=base, label=key, band=(.16, .78), lid=lid), **kw)
+
+
+def pouch(key, base, dims=(.052, .185, .026)):
+    return dict(key=key, shape='pouch', dims=dims, look='plain', rough=.26, base=base, label=key, band=(.05, .95))
+
+
+add('dry',
+    bottle('o_berio', .031, .27, (44, 62, 22), (176, 26, 32), 'glass', (.14, .52), rough=.10), bottle('o_coop', .037, .28, (70, 86, 24), (36, 92, 44), 'pet', (.10, .70), rough=.16),
+    bottle('o_picasso', .036, .30, (40, 50, 24), (30, 30, 32), 'glass', (.12, .52), rough=.10), bottle('o_veranda', .031, .275, (34, 46, 24), (196, 164, 60), 'glass', (.12, .50), rough=.10),
+    pbox('t_earl', (.060, .080, .033), (40, 62, 130), high=3), pbox('t_pekoe', (.048, .130, .036), (18, 62, 46), high=2), pbox('t_green', (.048, .130, .036), (80, 150, 70), high=2),
+    pbox('y_pipe', (.068, .185, .030), (22, 52, 122)), pbox('y_chifferi', (.068, .185, .030), (22, 52, 122)), pbox('y_spag', (.040, .262, .022), (22, 52, 122)),
+    pouch('s_ketchup', (196, 30, 30)), pouch('s_chili', (156, 22, 24)), pouch('s_mayonez', (240, 232, 196)),
+    bottle('s_teryaki', .027, .20, (44, 22, 16), (176, 28, 32), 'glass', (.10, .56), rough=.10),
+    bottle('q_mari', .040, .245, (240, 228, 200), (38, 92, 176)), dict(key='q_banka', shape='can', dims=(.038, .086), look='plain', rough=.24, base=(60, 116, 190), label='q_banka', band=(0, 1), lid=(200, 204, 208), high=3),
+    pouch('q_aleks', (58, 134, 200), (.056, .19, .028)),
+    pjar('a_qirgiz', .042, .105, (206, 138, 30), (214, 178, 60), high=2), pjar('a_tog', .046, .120, (176, 100, 24), (226, 196, 120)), pjar('l_biscoff', .043, .125, (176, 108, 46), (190, 28, 34)),
+    pjar('j_qulupnay', .040, .110, (150, 18, 26), (236, 236, 232), high=2), pjar('j_olcha', .040, .110, (92, 10, 24), (236, 236, 232), high=2), pjar('j_apelsin', .040, .110, (226, 132, 22), (236, 236, 232), high=2),
+    dict(key='z_qora', shape='can', dims=(.037, .110), look='plain', rough=.24, base=(60, 92, 48), label='z_qora', band=(0, 1), lid=(200, 204, 208), high=2),
+    dict(key='z_picasso', shape='can', dims=(.037, .110), look='plain', rough=.24, base=(34, 38, 40), label='z_picasso', band=(0, 1), lid=(200, 204, 208), high=2),
+    dict(key='z_yashil', shape='can', dims=(.037, .110), look='plain', rough=.24, base=(150, 176, 84), label='z_yashil', band=(0, 1), lid=(200, 204, 208), high=2),
+    pbox('k_oro', (.042, .145, .030), (206, 160, 50)), pbox('k_kakao', (.050, .130, .030), (90, 48, 26)),
+    pjar('b_pesto', .034, .092, (84, 108, 44), (222, 224, 220), high=2), pjar('b_tomat', .039, .140, (176, 36, 22), (222, 224, 220)),
+    pjar('u_bodring', .052, .175, (96, 108, 40), (30, 110, 56)), pjar('u_lecho', .044, .145, (190, 62, 24), (30, 110, 56)), pjar('u_ikra', .052, .175, (176, 84, 28), (30, 110, 56)),
+    pjar('u_pomidor', .048, .155, (170, 34, 22), (176, 28, 34)), pjar('u_tomat', .046, .145, (166, 26, 20), (34, 120, 60)),
+    dict(key='c_oka', shape='box', dims=(.042, .155, .007), look='plain', rough=.30, base=(70, 34, 22), label='c_oka', band=(0, 1), file=True))
+
+
+# ---------------------------------------------------------------- bread, pastry, eggs and the things that only decorate (x_)
+def flat(key, r, h, base=(206, 142, 70)):
+    return dict(key=key, shape='patir', dims=(r, h), look='patir', base=base)
+
+
+def bread(key, base, dims=(.056, .052, .22), sticker=True, look='crust'):
+    return dict(key=key, shape='loaf', dims=dims, look=look, base=base, bag=True, power_top=True, **(dict(label='weigh_' + key) if sticker else {}))
+
+
+def bun(key, r, h, base, shape='bun', look='crust', **kw):
+    return dict(dict(key=key, shape=shape, dims=(r, h), look=look, base=base), **kw)
+
+
+add('bread',
+    flat('n_patir', .135, .052), flat('n_yopilgan', .115, .042, (214, 160, 92)), flat('n_goshtli', .105, .046, (190, 118, 54)), flat('n_yongoq', .088, .048, (168, 98, 46)),
+    bread('n_qora', (74, 40, 22), (.054, .050, .19)), bread('n_diabet', (112, 70, 38)), bread('n_rjanoy', (86, 48, 26)), bread('n_prezident', (188, 120, 56)),
+    bread('n_borodin', (62, 34, 20)), bread('n_toster', (206, 148, 82), (.056, .056, .26)), bread('n_tosterniy', (196, 134, 66)), bread('n_tartin', (164, 98, 46), (.066, .050, .20)),
+    bread('n_baton', (204, 136, 62), (.042, .036, .30)), bread('n_hotdog', (212, 142, 62), (.088, .034, .19)), bread('n_gamburger', (208, 138, 60), (.092, .036, .19)), bread('n_harrys', (214, 168, 106), (.056, .056, .25)),
+    bun('p_bulochka', .044, .050, (204, 128, 48)), bun('p_ponchik', .040, .042, (172, 98, 42)), bun('p_belyash', .050, .030, (190, 116, 44)), bun('p_limonnik', .042, .038, (222, 168, 88)),
+    bun('p_somsa', .050, .042, (206, 136, 54), 'pillow'), bun('p_qovoq', .046, .040, (222, 158, 70), 'pillow'), bun('p_kartoshka', .048, .042, (196, 122, 48), 'pillow'), bun('p_tovuq', .050, .042, (214, 148, 64), 'pillow'),
+    dict(key='p_blin_t', shape='loaf', dims=(.020, .015, .115), look='crust', base=(222, 168, 92)), dict(key='p_blin_g', shape='loaf', dims=(.021, .016, .115), look='crust', base=(196, 130, 62)),
+    dict(key='p_pitsa', shape='patir', dims=(.078, .020), look='pizza', base=(206, 140, 66)),
+    dict(key='e_oddiy', shape='eggs', dims=(.150, .062, .150), grid=(6, 6), look='eggs', base=(160, 130, 98), fixed=True),
+    dict(key='e_dobriy', shape='eggs', dims=(.125, .068, .100), grid=(5, 4), look='eggs', base=(196, 190, 178), label='e_dobriy', fixed=True, high=5),
+    dict(key='x_chili', shape='chili', dims=(.05, .50, .05), look='chili', base=(176, 22, 20), fixed=True),
+    dict(key='x_ivy', shape='ivy', dims=(.66, .10, .05), look='leaf', base=(46, 104, 40), fixed=True),
+    dict(key='x_qazi', shape='bunch', dims=(.021, .30, 6), look='pale', base=(186, 150, 122), fixed=True),
+    dict(key='x_kolbasa', shape='bunch', dims=(.017, .34, 2), look='salami', base=(92, 30, 24), fixed=True),
+    dict(key='x_komir', shape='sack', dims=(.145, .30, .070), look='plain', rough=.5, base=(34, 32, 34), label='x_komir', band=(0, 1), fixed=True),
+    dict(key='f_yogli', shape='vac', dims=(.060, .024, .30), look='mackerel', base=(170, 132, 70), label='weigh_yogli'),
+    dict(key='g_sur', shape='vac', dims=(.060, .030, .24), look='meat', base=(112, 40, 24), label='weigh_sur'))
+
+# ---------------------------------------------------------------- more for the long sausage case (docs/namuna/10-kolbasa-uzun.webp)
+def rulet(key, base, r=.040, length=.30, cap='round_rulet'):
+    return dict(key=key, shape='roll', dims=(r, length), look='rulet', base=base, cap=cap, label='weigh_' + key)
+
+
+add('rulet',
+    rulet('rl_mol', (150, 84, 62)), rulet('rl_archa', (136, 88, 58), .038), rulet('rl_qoy', (166, 108, 84), .042), rulet('rl_yangi', (142, 66, 50), .037, .28),
+    rulet('rl_pishloq', (186, 130, 78), .041), rulet('rl_til', (168, 112, 96), .044, .27), rulet('rl_toshqoy', (178, 126, 100), .040), rulet('rl_toy', (120, 58, 46), .043, .31),
+    rulet('rl_otqoy', (136, 76, 58), .039), rulet('rl_tovuq', (206, 160, 110), .043, .27), rulet('kz_qobiq', (158, 120, 100), .036, .32, 'round_qazi'),
+    dict(key='kz_marmar', shape='vac', dims=(.056, .032, .27), look='pale', base=(168, 112, 96), label='weigh_kz_marmar'),
+    dict(key='ks_ovchi', shape='links', dims=(.011, .16, 7), look='smoked', base=(122, 40, 26), label='weigh_ks_ovchi'),
+    dict(key='ks_saryog', shape='links', dims=(.015, .16, 6), look='smoked', base=(226, 116, 58), label='weigh_ks_saryog'),
+    dict(key='ks_tovuq', shape='links', dims=(.014, .16, 6), look='smoked', base=(226, 158, 98), label='weigh_ks_tovuq'),
+    dict(key='ks_bbq', shape='vac', dims=(.070, .030, .20), look='meat', base=(206, 70, 34), label='weigh_ks_bbq'))
+
 # sheet: (cells per side, pixels per cell)
-ATLAS = dict(products=(5, 614), dairy=(6, 512), cheese=(6, 512), fresh=(6, 512), meat=(2, 1024))
+ATLAS = dict(products=(5, 614), dairy=(6, 512), cheese=(6, 512), fresh=(6, 512), dry=(6, 512), bread=(6, 512), rulet=(4, 512), meat=(2, 1024))
 PAD = 8
 # Inside a cell (0..1): casing side on top, front cap bottom-left, back cap / lid bottom-right
 SIDE = (0.02, 0.40, 0.98, 0.98)

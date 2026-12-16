@@ -4,6 +4,7 @@ export type ProductCategory =
   | 'xolodilnik'
   | 'morozilnik'
   | 'polka'
+  | 'non'
   | 'gosht';
 
 export type ProductShape =
@@ -122,6 +123,12 @@ export interface PosProvider {
   validateStock(items: CartItemDTO[]): Promise<StockValidationResult>;
   createCheckoutOrder(payload: PosOrderPayload): Promise<PosOrderReceipt>;
 }
+
+/** What one press adds: half a kilo of what is weighed, one piece of the rest */
+export const stepOf = (unit: 'kg' | 'dona'): number => (unit === 'kg' ? 0.5 : 1);
+
+/** "1,5 kg", "2 dona" */
+export const formatQty = (quantity: number, unit: 'kg' | 'dona'): string => `${String(quantity).replace('.', ',')} ${unit}`;
 
 export function formatUzs(amount: number): string {
   return `${Math.round(amount).toLocaleString('ru-RU').replace(/,/g, ' ')} so'm`;

@@ -1,18 +1,49 @@
 # OKA GO'SHT 3D do'kon: katta reja
 
-Sana: 2026-12-15. Holat: 0- va 1-bosqich tayyor, 2-, 3- va 6-bosqichning katta qismi tayyor.
+Sana: 2026-12-16. Holat: 0-, 1- va 2-bosqich tayyor, 3- va 6-bosqichning katta qismi tayyor.
 
 | Qism | Holat |
 |---|---|
 | Poydevor, testlar | Tayyor |
-| Kolbasa vitrinasi | Tayyor |
+| Kolbasa vitrinasi: 14 eshik, 9,2 m, yana 16 xil rulet va kolbasa | Tayyor |
 | Sut mahsulotlari vitrinasi (34 xil) | Tayyor |
 | Sirlar: oldida yotiq vitrina, orqasida polkali vitrina (27 xil model) | Tayyor |
 | Xom go'sht: yotiq vitrina, orqasida osma qo'y va mol go'shti | Tayyor |
 | 2 ta morozilnik: marinadlar, yarim tayyor | Tayyor |
 | Ko'cha, zina, "OKA GO'SHT" peshlavhasi, o'zi ochiladigan eshik | Tayyor |
-| Kassa va quruq polka | Eski ko'rinishda, yangilanadi |
-| Non javoni, mayda jihozlar, savatlar | Qilinmagan |
+| Kassa va quruq mahsulot polkasi (35 xil) | Tayyor |
+| Non vitrinasi, pishiriq va non javoni (26 xil), orqa oshxona | Tayyor |
+| Katta va tiniq senniklar, uzunroq telejka | Tayyor |
+| 3 ta sotuvchi: kelganni ko'radi va salom beradi | Tayyor |
+| Onlayn: do'konda necha kishi, xaritada va zalda qayerda yurgani | Tayyor, internetda ishlashi uchun hosting kerak |
+| Telefon tik tutilsa: "90° ga buring" animatsiyasi | Tayyor |
+| Admin (`admin.html`): rasm → fon qirqiladi → 3D mahsulot → "Yangi mahsulotlar" stendi (18 joy) | Tayyor: quti, dumaloq va erkin shakl |
+| Admin: bitta rasmdan to'liq aniq 3D (orqasi ham) | Keyin: AI xizmat va kalit kerak |
+| Burchakdagi kichik savat: ro'yxat va umumiy summa | Tayyor |
+| Yangi ko'rinish: yumaloq qirralar, eshik tutqichlari, javon lampalari, kassa jihozlari, barcha tugma va oynalar, mahsulot rasmchalari | Tayyor |
+| Ko'cha kunduzi: parkovka, yo'l, chorraha, ishlaydigan svetofor, yuradigan mashinalar, daraxtlar, uylar | Tayyor |
+| Katta ko'cha: bog' va favvora, bolalar maydonchasi, avtobus bekati, choyxona, savdo qatori. Yuradigan odamlar, gruzoviklar, avtobus, samolyot. Xarita chetida yo'l tugaydi | Tayyor |
+| Ikkinchi chorraha: 4 qatorli katta yo'l (har tomonga 2 qator), o'z svetofori va piyodalar yo'li | Tayyor |
+| Yangi tuman: egri-bugri yo'llar, atrofida halqa yo'l bo'lgan ko'l va pirs, 14–36 qavatli binolar, futbol maydoni, yoqilg'i shoxobchasi. U yerda ham piyoda yurish, mashina haydash va "Joylar" ro'yxati ishlaydi. Yo'llar `src/world/district.json` dagi nuqtalar bilan chiziladi | Tayyor |
+| Mashinalar chapga va o'ngga buriladi, burilish chirog'i yonadi, odam va bir-biriga yo'l beradi | Tayyor |
+| Ovozlar: eshik, motor, g'ildirak, samolyot, favvora. Do'kon ichida ko'cha ovozi pasayadi, tugma bilan o'chadi | Tayyor, brauzerning o'zi yaratadi, fayl yuklanmaydi |
+| Sakrash: kompyuterda `Space`, telefonda alohida tugma | Tayyor |
+| Transport: 29 xil silliq model, jumladan sizning fayllaringiz asosida 11 ta Mercedes va 10 ta BMW, 3 ta yuk mashinasi va avtobus | Tayyor |
+| Mashinaga o'tirib haydash: `F` o'tirish va tushish, `H` signal | Tayyor, `src/core/extras.ts` da bitta so'z bilan o'chadi |
+| Kirishda mashina kelib to'xtaydi va mijoz tushadi | Tayyor, o'tkazib yuborsa bo'ladi, o'sha faylda o'chadi |
+| Qish: qor yog'ishi, tom va mashinalardagi qor | Tayyor, sozlamadan yoqiladi va o'chadi |
+| Do'konga kirib chiqadigan mijozlar, onlayn odamlar tepasida ismi | Tayyor |
+| Kassada sekin "tit... tit", kilolik mahsulot yarim kilodan | Tayyor |
+| Sozlamalar: 3 xil ko'rish, ovoz, sezgirlik, yorug'lik, sifat, qor, tugmalar ro'yxati | Tayyor |
+| Bir tomondan ko'rinib, orqadan yo'qoladigan narsalar | Tuzatildi. Tekshirish: `node scripts/backs.mjs test-results/orqa` |
+| "Joylar" tugmasi: xarita va ro'yxat, tanlangan joyga o'zi yurib boradi | Tayyor |
+| Reklama taxtalari va yuk mashinasidagi yozuv | Tayyor. Matnlar `src/core/ads.ts` faylida |
+| Ish vaqti (08:00–22:00, Toshkent vaqti): yopiq paytda eshik ochilmaydi, ko'cha kechki ko'rinishda | Tayyor. Vaqt `src/core/workHours.ts` faylida. Ko'rsatish uchun manzilga `?ochiq` yoki `?soat=23:30` qo'shiladi |
+| Ish vaqtini admin panelidan o'zgartirish, bayram kunlari | Keyin, umumiy server bilan |
+| Ilova (APK): Flutter yoki Capacitor ichida shu 3D sayt, 0 dan yozilmaydi | Keyin, hosting va umumiy serverdan so'ng |
+| Gapiradigan sotuvchi (bot) va jonli operator | Reja qo'shildi (pastda), dokon egasi tasdiqlagandan keyin |
+| "Bugun necha marta olindi", admin statistikasi | Taklif, tasdiq kutilmoqda |
+| 3D siz oddiy ro'yxat | Qilinmagan, har kungi xaridor uchun muhim |
 | Og'irlik tanlash, qidiruv, saqlanadigan savat | Qilinmagan |
 | Haqiqiy buyurtma (Aynex POS, to'lov) | Qilinmagan, sizdan ma'lumot kerak |
 
@@ -310,7 +341,7 @@ Javob bo'lmasa, qavsdagi variant bilan ketaman.
 
 1. Buyurtma yetkazib beriladimi yoki do'kondan olib ketiladimi? (Olib ketish)
 2. Kg mahsulotda og'irlik farq qilsa narx qayta hisoblanadimi? (Ha, tortilgandan keyin)
-3. O'yindagi "HALOL" yozuvi qolsinmi? Rasmlardagi peshlavhada u ko'rinmaydi. (Tasdiqlamaguningizcha olib tashlanadi)
+3. "HALOL" yozuvi kerakmi? Rasmlardagi peshlavhada u yo'q, shuning uchun olib tashlandi. (Yo'q)
 4. Til faqat o'zbekchami? (O'zbekcha, keyin ruscha)
 
 ---
@@ -333,3 +364,52 @@ Javob bo'lmasa, qavsdagi variant bilan ketaman.
 0-bosqich, keyin 1-bosqich. Ikkalasi uchun ham sizdan hech narsa shart emas; 8-bo'limdagi 1 va 2-band bo'lsa, natija aniqroq chiqadi.
 
 Men kodni tez yozaman, lekin umumiy muddatni bake, haqiqiy telefondagi sinov, sizdan keladigan rasmlar, POS hujjati va tasdiqlaringiz belgilaydi. Aniq muddatni 1-bosqich tugagach, haqiqiy natijaga qarab aytish to'g'ri bo'ladi.
+
+## Gapiradigan sotuvchi va jonli operator (keyingi bosqich)
+
+**G'oya:** mijoz 3D sotuvchining yoniga borib "Gaplashish" ni bosadi. Avval bot javob beradi. Mijoz "Jonli odam" ni tanlasa, call-markaz operatori ulanadi.
+
+| Qadam | Nima qilinadi | Nima kerak |
+|---|---|---|
+| 1. Shablon javoblar | Tayyor savol tugmalari: "Narxi qancha?", "Qayerda turibdi?", "Yangi kelganmi?", "Yetkazib berasizmi?". Narx va joy katalogdan olinadi, sotuvchi mijozni javon oldiga boshlab boradi | Do'kon egasidan 20–30 ta savol-javob |
+| 2. Erkin savol (AI) | Mijoz o'z so'zi bilan yozadi, masalan "palovga qaysi go'sht?". AI faqat katalog va tayyor javoblar asosida gapiradi | AI xizmat kaliti (serverda, `.env` da), har suhbat uchun to'lov |
+| 3. Ovoz | Mijoz gapiradi, bot ovozda javob beradi, sotuvchi qo'li va labi qimirlaydi | O'zbekcha nutqni tanish va o'qish xizmati. Avval 50 ta haqiqiy savolda sifati sinaladi |
+| 4. Jonli operator | "Jonli odam" tugmasi: brauzer ichida qo'ng'iroq yoki chat. Operator mijozning savatini va qaysi javon oldida turganini ko'radi | Call-markaz raqami yoki dasturi, ish vaqti, hosting (HTTPS) |
+
+**Qoidalar:**
+- Narx, qoldiq va chegirmani bot o'ylab topmaydi, faqat bazadan oladi. Bilmasa, "Operatorga ulaymi?" deydi.
+- Mikrofon faqat mijoz tugmani bosganda yoqiladi. Bot ekani ochiq yoziladi.
+- Suhbat yozib olinsa, oldindan aytiladi.
+- Operator ish vaqtidan tashqarida telefon raqami qoldiriladi va qayta qo'ng'iroq qilinadi.
+- Ovozsiz ham ishlaydi: har bir javob matn bo'lib ham chiqadi.
+
+**Tartib:** 1-qadam va 4-qadamning oddiy ko'rinishi (telefon raqamiga qo'ng'iroq) birinchi qilinadi. AI va ovoz shundan keyin, chunki ular har oy pul talab qiladi.
+
+## Ko'chani boshqa do'konlarga ham ochish (keyingi bosqich)
+
+**G'oya:** ko'chada bitta emas, bir nechta do'kon bo'ladi. Boshqa do'kon egalari avval reklama joyini oladi, keyin o'z 3D do'konini ochadi.
+
+| Qadam | Nima qilinadi | Nima kerak |
+|---|---|---|
+| 1. Reklama taxtasi | Taxtada do'kon nomi, rasmi va QR turadi. Hozir uchta bo'sh joy namuna sifatida bor | Narx va shartnoma, reklama rasmi |
+| 2. Hisobot | Taxta oldidan nechta odam o'tgani va bosgani sanaladi | Server va hosting |
+| 3. Peshtaxta | Savdo qatoridagi bitta eshik shu do'kon nomi bilan chiqadi, bosilsa saytiga o'tadi | Do'kon logotipi |
+| 4. To'liq 3D do'kon | Eshikdan ichkariga kiriladi, mahsulotlari savatga tushadi | Har do'kon uchun katalog, rasmlar va alohida kassa hisobi |
+
+### Shahar: har bir mijoz-do'kon o'z binosida
+
+**G'oya:** yangi do'kon egasi topilsa, uning do'koni shu shaharga qo'shiladi. Xaridor mashinaga o'tiradi, ro'yxatdan do'konni tanlaydi, o'sha joyga boradi va ichiga kiradi.
+
+| Qism | Qanday ishlaydi |
+|---|---|
+| Bino | Savdo qatori va yo'l bo'yidagi bo'sh uylar oldindan "joy" qilib raqamlanadi. Yangi do'konga joy, peshlavha va rang beriladi |
+| Yo'l ko'rsatish | "Joylar" ro'yxatida do'kon chiqadi. Tanlansa, yo'lda strelka va qolgan masofa ko'rinadi |
+| Shoshgan xaridor | "Darrov borish" tugmasi doim turadi. Haydash majburiy bo'lmaydi, aks holda xaridor ketib qoladi |
+| Ichki zal | Har do'kon alohida fayl bo'lib, eshikka yaqinlashganda yuklanadi. Shunda shahar og'irlashmaydi |
+| Savat va to'lov | Har do'konning savati, kassasi va hisobi alohida |
+| Zalni yig'ish | Tayyor bo'laklar: vitrina, polka, morozilnik, kassa. Do'kon egasi rasm va narxlarini beradi |
+| Daromad | Ulanish to'lovi, oylik ijara, reklama taxtasi |
+
+**Boshlash:** bitta ikkinchi do'kon bilan sinaladi (masalan non yoki meva do'koni). Shu ishlasa, qolganlari shu qolipda qo'shiladi.
+
+**Tartib:** avval OKA GO'SHT jonli ishlab, haqiqiy mijoz va sotuv raqamlari chiqsin. Boshqa do'konlarga shu raqamlar bilan borish osonroq.

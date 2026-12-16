@@ -69,7 +69,22 @@ class Mesh:
     """Quads with material slots and world-scale UVs (one UV unit = 2.4 m)."""
 
     def __init__(self, name):
-        self.name, self.v, self.f, self.uv, self.m, self.mats = name, [], [], [], [], []
+        self.name, self.v, self.f, self.uv, self.m, self.mats, self.n, self.lm = name, [], [], [], [], [], {}, {}
+
+    def strip(self, profile, xa, xb, material, xf):
+        """Rounded moulding along x. profile: (y, z) from the bottom up; its outer side looks to +z."""
+        p = np.array(profile, float)
+        d = np.diff(p, axis=0)
+        fn = np.stack([-d[:, 1], d[:, 0]], 1) / np.linalg.norm(d, axis=1)[:, None]
+        vn = np.concatenate([fn[:1], fn[:-1] + fn[1:], fn[-1:]])
+        vn /= np.linalg.norm(vn, axis=1)[:, None]
+        run = np.concatenate([[0], np.cumsum(np.linalg.norm(d, axis=1))])
+        for i in range(len(d)):
+            (y0, z0), (y1, z1) = p[i], p[i + 1]
+            a, b = (xf.rot @ np.array([0, *vn[j]]) for j in (i, i + 1))
+            self.n[len(self.f)] = (a, a, b, b)
+            self.quad([xf(q) for q in ((xa, y0, z0), (xb, y0, z0), (xb, y1, z1), (xa, y1, z1))],
+                      [(xa / 2.4, run[i] / 2.4), (xb / 2.4, run[i] / 2.4), (xb / 2.4, run[i + 1] / 2.4), (xa / 2.4, run[i + 1] / 2.4)], material)
 
     def quad(self, pts, uvs, material):
         if material not in self.mats:
@@ -80,8 +95,14 @@ class Mesh:
         self.uv += list(uvs)
         self.m.append(self.mats.index(material))
 
-    def box(self, lo, hi, material, skip='', xf=None):
-        """skip lists faces to leave out: x y z are the low sides, X Y Z the high sides."""
+    def box(self, lo, hi, material, skip='', xf=None, r=None):
+        """skip lists faces to leave out: x y z are the low sides, X Y Z the high sides.
+
+        Edges between two drawn faces are rounded by r (by default a little, as on any real thing)."""
+        least = min(b - a for a, b in zip(lo, hi))
+        r = (min(.005, .2 * least) if least >= .008 else 0) if r is None else min(r, .49 * least)
+        if r > 0:
+            return self.rounded(lo, hi, material, skip, xf, r)
         (x0, y0, z0), (x1, y1, z1) = lo, hi
         faces = {
             'x': [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)],
@@ -96,6 +117,145 @@ class Mesh:
             if k not in skip:
                 a, b = axes[k.lower()]
                 self.quad([xf(q) if xf else q for q in p], [(q[a] / 2.4, q[b] / 2.4) for q in p], material)
+
+    def rounded(self, lo, hi, material, skip, xf, r):
+        """A box whose edges are one slanted strip each, shaded as if round. The strips take their
+        baked light from the face beside them, so they cost no room in the lightmap."""
+        end = ([float(c) for c in lo], [float(c) for c in hi])
+        turn = xf.rot if xf else np.eye(3)
+        there = {(i, s) for i in range(3) for s in (0, 1) if 'xyz'[i] not in skip and s == 0 or 'XYZ'[i] not in skip and s == 1}
+        loop, at, uvs = {}, {}, {}
+        for i, s in sorted(there):
+            a, b = [(2, 1), (0, 2), (0, 1)][i]
+            ring = [(0, 0), (1, 0), (1, 1), (0, 1)]
+            p = []
+            for sa, sb in ring:
+                q = [0.0] * 3
+                q[i] = end[s][i]
+                for ax, sg in ((a, sa), (b, sb)):
+                    q[ax] = end[sg][ax] + ((r if sg == 0 else -r) if (ax, sg) in there else 0)
+                p.append(q)
+            n = np.cross(np.subtract(p[1], p[0]), np.subtract(p[2], p[0]))[i]
+            if (n > 0) != (s == 1):
+                ring, p = ring[::-1], p[::-1]
+            first = len(self.f) * 4
+            for k, (sa, sb) in enumerate(ring):
+                signs = [0] * 3
+                signs[i], signs[a], signs[b] = s, sa, sb
+                key = (i, *signs)
+                loop[key], at[key], uvs[key] = first + k, p[k], (p[k][a] / 2.4, p[k][b] / 2.4)
+            self.n[len(self.f)] = (turn @ self.unit(i, s),) * 4
+            self.quad([xf(q) if xf else q for q in p], [uvs[(i, *self.signs(i, s, a, c[0], b, c[1]))] for c in ring], material)
+
+        def extra(keys, pts, normals, light_from, out):
+            g = np.cross(np.subtract(pts[1], pts[0]), np.subtract(pts[2], pts[0]))
+            if g @ out < 0:
+                keys, pts, normals, light_from = keys[::-1], pts[::-1], normals[::-1], light_from[::-1]
+            self.lm[len(self.f)] = tuple(loop[k] for k in light_from)
+            self.n[len(self.f)] = tuple(turn @ (n / np.linalg.norm(n)) for n in normals)
+            self.quad([xf(q) if xf else q for q in pts], [uvs[k] for k in light_from], material)
+
+        rank = {(1, 1): 0, (2, 1): 1, (0, 1): 2, (0, 0): 3, (2, 0): 4, (1, 0): 5}     # whose light the strip takes
+        for i, j in ((0, 1), (0, 2), (1, 2)):
+            k = 3 - i - j
+            for si in (0, 1):
+                for sj in (0, 1):
+                    if (i, si) in there and (j, sj) in there:
+                        sg = [0] * 3
+                        sg[i], sg[j] = si, sj
+                        ends = [tuple(sg[:k] + [e] + sg[k + 1:]) for e in (0, 1)]
+                        keys = [(i, *ends[0]), (i, *ends[1]), (j, *ends[1]), (j, *ends[0])]
+                        best = i if rank[(i, si)] < rank[(j, sj)] else j
+                        ni, nj = self.unit(i, si), self.unit(j, sj)
+                        extra(keys, [at[q] for q in keys], [ni, ni, nj, nj], [(best, *q[1:]) for q in keys], ni + nj)
+        for s in ((a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1)):
+            if all((i, s[i]) in there for i in range(3)):
+                keys = [(i, *s) for i in range(3)]
+                n = [self.unit(i, s[i]) for i in range(3)]
+                best = min(range(3), key=lambda i: rank[(i, s[i])])
+                p = [at[q] for q in keys]
+                extra(keys + keys[:1], p + [[(a + b) / 2 for a, b in zip(p[2], p[0])]], n + [n[2] + n[0]], [(best, *s)] * 4, sum(n))
+
+    @staticmethod
+    def unit(i, s):
+        n = np.zeros(3)
+        n[i] = 1.0 if s else -1.0
+        return n
+
+    @staticmethod
+    def signs(i, s, a, sa, b, sb):
+        q = [0] * 3
+        q[i], q[a], q[b] = s, sa, sb
+        return q
+
+    def loft(self, cx, cz, hx, hz, rad, profile, material, cap=False, segs=6):
+        """A body with upright rounded corners. profile: (offset outwards, y) from the bottom up.
+
+        Short pieces of the profile count as rounded edges. cap closes the top."""
+        dirs, pts = [], []
+        for ox, oz, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)):
+            for k in range(segs + 1):
+                a = math.radians(a0 + 90 * k / segs)
+                dirs.append((math.cos(a), math.sin(a)))
+                pts.append((cx + ox * (hx - rad), cz + oz * (hz - rad)))
+        dirs, pts, n = np.array(dirs), np.array(pts), len(dirs)
+        dirs[np.abs(dirs) < 1e-9] = 0
+        ring = lambda o: pts + dirs * (rad + o)  # noqa: E731
+        d = np.diff(np.array(profile, float), axis=0)
+        ln = np.hypot(d[:, 0], d[:, 1])
+        fn = np.stack([d[:, 1], -d[:, 0]], 1) / ln[:, None]          # (outwards, up)
+        soft = ln < .02
+        run = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(np.concatenate([ring(0), ring(0)[:1]]), axis=0).T))]) / 2.4
+        order = sorted(range(len(d)), key=lambda i: soft[i])         # big faces first: the small ones borrow their light
+        first = {}
+        for i in order:
+            lo, hi = fn[i], fn[i]
+            if soft[i]:
+                lo = fn[i - 1] if i else fn[i]
+                hi = fn[i + 1] if i + 1 < len(d) else (np.array([0, 1.0]) if cap else fn[i])
+            (o0, y0), (o1, y1) = profile[i], profile[i + 1]
+            a, b = ring(o0), ring(o1)
+            lender = next((j for j in (i - 1, i + 1) if soft[i] and (j, 0) in first), None)
+            straight = [k for k in range(n) if k % (segs + 1) == segs]
+            for k in straight + [k for k in range(n) if k % (segs + 1) != segs]:
+                q = (k + 1) % n
+                f = len(self.f)
+                nv = lambda j, t: np.array([dirs[j][0] * t[0], t[1], dirs[j][1] * t[0]])  # noqa: E731
+                self.n[f] = (nv(q, lo), nv(k, lo), nv(k, hi), nv(q, hi))
+                if lender is not None:
+                    e = first[(lender, k)]
+                    top = lender < i
+                    self.lm[f] = tuple(e[c] for c in ((3, 2, 2, 3) if top else (0, 1, 1, 0)))
+                    first[(i, k)] = self.lm[f]
+                elif k in straight:
+                    first[(i, k)] = tuple(f * 4 + c for c in range(4))
+                else:                                                # a corner: half from each neighbour
+                    c, m = divmod(k, segs + 1)
+                    before, after = first[(i, (c * (segs + 1) - 1) % n)], first[(i, c * (segs + 1) + segs)]
+                    e = (before[0], before[0], before[3], before[3]) if m < segs / 2 else (after[1], after[1], after[2], after[2])
+                    self.lm[f] = first[(i, k)] = e
+                self.quad([(a[q][0], y0, a[q][1]), (a[k][0], y0, a[k][1]), (b[k][0], y1, b[k][1]), (b[q][0], y1, b[q][1])],
+                          [(run[k + 1], y0 / 2.4), (run[k], y0 / 2.4), (run[k], y1 / 2.4), (run[k + 1], y1 / 2.4)], material)
+        if cap:
+            o, y = profile[-1]
+            x, z, r = hx + o, hz + o, rad + o
+            up = np.array([0, 1.0, 0])
+
+            def flat(p, lm=None):
+                f = len(self.f)
+                self.n[f] = (up,) * 4
+                if lm:
+                    self.lm[f] = lm
+                self.quad([(cx + q[0], y, cz + q[1]) for q in p], [(q[0] / 2.4, q[1] / 2.4) for q in p], material)
+                return f * 4
+            flat([(-x, z - r), (x, z - r), (x, -z + r), (-x, -z + r)])
+            south = flat([(-x + r, z), (x - r, z), (x - r, z - r), (-x + r, z - r)])
+            north = flat([(-x + r, -z + r), (x - r, -z + r), (x - r, -z), (-x + r, -z)])
+            for c, light in enumerate((south + 1, south, north + 3, north + 2)):
+                mid = pts[c * (segs + 1)] - (cx, cz)
+                for k in range(0, segs, 2):
+                    p = [mid] + [mid + dirs[c * (segs + 1) + min(k + s, segs)] * r for s in (2, 1, 0)]
+                    flat(p, (light,) * 4)
 
     def build(self, lightmap=None, margin=0.006):
         """lightmap: None, 'unit' (single quad fills the map) or 'pack'."""
@@ -112,10 +272,29 @@ class Mesh:
         if lightmap == 'pack':
             me.uv_layers.active = me.uv_layers['LM']
             select(ob)
+            bpy.context.scene.tool_settings.mesh_select_mode = (False, False, True)
+            own = np.ones(len(self.f), bool)
+            own[list(self.lm)] = False
+            me.polygons.foreach_set('select', own)
             bpy.ops.object.mode_set(mode='EDIT')
-            bpy.ops.mesh.select_all(action='SELECT')
             bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=margin, area_weight=0.0, scale_to_bounds=False)
             bpy.ops.object.mode_set(mode='OBJECT')
+            if self.lm:
+                data = me.uv_layers['LM'].data
+                uv = np.empty(len(data) * 2, np.float32)
+                data.foreach_get('uv', uv)
+                uv = uv.reshape(-1, 2)
+                for _ in range(2):                                   # a strip may borrow from another strip
+                    for f, src in self.lm.items():
+                        uv[f * 4:f * 4 + 4] = uv[list(src)]
+                data.foreach_set('uv', uv.ravel())
+        if self.n:
+            flat = np.empty(len(self.f) * 3)
+            me.polygons.foreach_get('normal', flat)
+            ln = np.repeat(flat.reshape(-1, 1, 3), 4, 1)
+            for k, q in self.n.items():
+                ln[k] = to_bl(np.array(q))
+            me.normals_split_custom_set(ln.reshape(-1, 3).tolist())
         return ob
 
 
@@ -150,8 +329,8 @@ def setup_cycles():
     scene.world = w
     w.use_nodes = True
     bg = w.node_tree.nodes['Background']
-    bg.inputs[0].default_value = (0.20, 0.27, 0.42, 1)   # dusk behind the glass front
-    bg.inputs[1].default_value = 0.40
+    bg.inputs[0].default_value = (0.60, 0.76, 1.0, 1)     # open sky on a sunny day
+    bg.inputs[1].default_value = 0.62
 
 
 def gauss(a, s):
@@ -222,7 +401,8 @@ def export_glb(obs, name):
     select(*obs)
     path = os.path.join(BUILD, name)
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_materials='EXPORT', export_image_format='NONE',
-                              export_yup=True, export_normals=True, export_texcoords=True, export_animations=False)
+                              export_yup=True, export_normals=True, export_texcoords=True, export_animations=False,
+                              export_vertex_color='ACTIVE', export_all_vertex_colors=False)
     print('GLB', name, os.path.getsize(path))
 
 

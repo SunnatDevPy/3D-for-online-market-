@@ -1,19 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { GameMode } from '../core/EventBus';
+import type { ShopStatus } from '../core/workHours';
 import {
   CartItemDTO,
+  formatQty,
   formatUzs,
   PaymentMethod,
   PosOrderReceipt
 } from '../integrations/posContract';
-import { GraphicsQuality } from '../scene/SceneLight';
 import { HoverTargetState } from '../r3f/StoreScene';
+import { ProductThumb } from '../scene/thumbs';
+import { Icon, OkaLogo, type IconName } from './Icon';
+import { CAR_NAMES } from '../world/garage';
+import type { CarModel } from '../world/traffic';
+import { Key } from './Key';
+import { Joystick } from './Joystick';
+import { MiniCart } from './MiniCart';
 
 export interface ScanProgressState {
   active: boolean;
   scanned: number;
   totalUnits: number;
   lastItemName: string;
+  /** "1,5 kg" for what was weighed */
+  lastQty: string;
   runningTotal: number;
 }
 
@@ -21,28 +31,40 @@ export interface CompassHandle {
   update(distanceM: number, deg: number): void;
 }
 
+const PAY: Array<{ id: PaymentMethod; icon: IconName; name: string; note: string }> = [
+  { id: 'card', icon: 'card', name: 'Uzcard / Humo', note: 'Plastik karta' },
+  { id: 'qr', icon: 'qr', name: 'Click / Payme', note: 'QR-kod orqali' },
+  { id: 'cash', icon: 'cash', name: 'Naqd pul', note: 'Kassada' }
+];
+const TOAST_ICON: Record<'info' | 'success' | 'warn', IconName> = { info: 'info', success: 'check', warn: 'warn' };
+
 interface ShopOverlayProps {
   mode: GameMode;
   /** False while the 3D shop is still loading */
   ready: boolean;
-  quality: GraphicsQuality;
   muted: boolean;
   touchEnabled: boolean;
   providerLabel: string;
+  /** No real payment and stock behind it yet */
+  demo: boolean;
+  status: ShopStatus;
   cartItems: CartItemDTO[];
   cartCount: number;
   cartTotal: number;
   hoverTarget: HoverTargetState;
   inCheckoutZone: boolean;
+  /** How many people are in the shop, and where */
+  onlinePanel: React.ReactNode;
+  /** Always-visible resizable corner minimap */
+  miniMap?: React.ReactNode;
   /** Filled by the overlay; the 3D loop writes the compass here without a React render. */
   compassRef: React.MutableRefObject<CompassHandle | null>;
   scanState: ScanProgressState;
   receipt: PosOrderReceipt | null;
   toasts: Array<{ id: number; message: string; accent: 'info' | 'success' | 'warn' }>;
   onStartShopping: () => void;
-  onToggleQuality: () => void;
+  onOpenSettings: () => void;
   onToggleMute: () => void;
-  onToggleTouch: () => void;
   onOpenCart: () => void;
   onCloseCart: () => void;
   onIncrementItem: (productId: string) => void;
@@ -51,31 +73,47 @@ interface ShopOverlayProps {
   onGuideToCheckout: () => void;
   onEnterCheckout: () => void;
   onReturnToShopping: () => void;
+  onSkipScan: () => void;
   onConfirmPayment: (method: PaymentMethod) => Promise<void>;
   onNewSession: () => void;
+  onJump: () => void;
+  driving: CarModel | null;
+  nearCar: CarModel | null;
+  /** The number on the speedometer, written by the 3D loop */
+  speedRef: React.MutableRefObject<HTMLElement | null>;
+  /** Drift badge toggled directly by the 3D loop without React re-renders */
+  driftRef?: React.MutableRefObject<HTMLElement | null>;
+  onToggleCar: () => void;
+  onHorn: () => void;
+  onTouchHandbrake?: (active: boolean) => void;
+  onSkipArrival: () => void;
+  visitorName: string;
+  onVisitorName: (name: string) => void;
   onTouchMove: (right: number, forward: number, sprint: boolean) => void;
 }
 
 export const ShopOverlay: React.FC<ShopOverlayProps> = ({
   mode,
   ready,
-  quality,
   muted,
   touchEnabled,
   providerLabel,
+  demo,
+  status,
   cartItems,
   cartCount,
   cartTotal,
   hoverTarget,
   inCheckoutZone,
+  onlinePanel,
+  miniMap,
   compassRef,
   scanState,
   receipt,
   toasts,
   onStartShopping,
-  onToggleQuality,
+  onOpenSettings,
   onToggleMute,
-  onToggleTouch,
   onOpenCart,
   onCloseCart,
   onIncrementItem,
@@ -84,8 +122,20 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
   onGuideToCheckout,
   onEnterCheckout,
   onReturnToShopping,
+  onSkipScan,
   onConfirmPayment,
   onNewSession,
+  onJump,
+  driving,
+  nearCar,
+  speedRef,
+  driftRef,
+  onToggleCar,
+  onHorn,
+  onTouchHandbrake,
+  onSkipArrival,
+  visitorName,
+  onVisitorName,
   onTouchMove
 }) => {
   const [selectedPay, setSelectedPay] = useState<PaymentMethod>('card');
@@ -110,47 +160,13 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
     };
   }, [compassRef]);
 
-  // Virtual joystick state
-  const joyBaseRef = useRef<HTMLDivElement>(null);
-  const joyKnobRef = useRef<HTMLDivElement>(null);
-  const joyTouchId = useRef<number | null>(null);
-  const joyMouseDown = useRef(false);
-  const joyCenter = useRef({ x: 0, y: 0 });
-  const maxR = 46;
-
-  const updateStick = (clientX: number, clientY: number) => {
-    const dx = clientX - joyCenter.current.x;
-    const dy = clientY - joyCenter.current.y;
-    const dist = Math.hypot(dx, dy);
-    const clamped = Math.min(dist, maxR);
-    const angle = Math.atan2(dy, dx);
-    const kx = Math.cos(angle) * clamped;
-    const ky = Math.sin(angle) * clamped;
-    if (joyKnobRef.current) {
-      joyKnobRef.current.style.transform = `translate3d(${kx}px, ${ky}px, 0)`;
-    }
-    const norm = clamped / maxR;
-    if (norm < 0.14) {
-      onTouchMove(0, 0, false);
-    } else {
-      onTouchMove(kx / maxR, -ky / maxR, norm > 0.88);
-    }
-  };
-
-  const resetStick = () => {
-    joyTouchId.current = null;
-    joyMouseDown.current = false;
-    if (joyKnobRef.current) {
-      joyKnobRef.current.style.transform = 'translate3d(0, 0, 0)';
-    }
-    onTouchMove(0, 0, false);
-  };
-
-  const hasTarget = Boolean(hoverTarget.item || hoverTarget.door);
-  const payLabel: Record<PaymentMethod, string> = {
-    card: 'Uzcard / Humo',
-    qr: 'Click / Payme QR',
-    cash: 'Naqd pul'
+  const { item, door } = hoverTarget;
+  const hasTarget = Boolean(item || door);
+  const payName = (id: PaymentMethod) => PAY.find((p) => p.id === id)!.name;
+  const scannedModel = cartItems.find((i) => i.name === scanState.lastItemName)?.visual.model;
+  const stop = (fn: () => void) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    fn();
   };
 
   return (
@@ -158,43 +174,88 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
       {/* ==================== TITLE SCREEN ==================== */}
       {mode === 'title' && (
         <div className="title-overlay" id="title-overlay">
-          <div className="title-card">
-            <div className="brand-pill">
-              <span className="brand-dot" />
-              <span>OKA GO&apos;SHT • COZY 3D MARKET</span>
+          <div className="title-body">
+            <div className="title-main">
+              <p className={`title-hours${status.open ? '' : ' closed'}`}>
+                {status.open ? 'Ochiq' : 'Yopiq'}, {status.from} dan {status.to} gacha ishlaymiz
+              </p>
+              <h1>{status.open ? "Do'konga xush kelibsiz" : "Do'kon hozir yopiq"}</h1>
+              <p className="title-sub">
+                {status.open
+                  ? "Do'kon ichida yuring, muzlatkichni oching, yoqqanini savatga soling va kassada to'lang."
+                  : `${status.note}. Hozir ko'chadan tomosha qilishingiz mumkin, eshik yopiq.`}
+              </p>
+                <label className="title-name">
+                  <span>Ismingiz (ixtiyoriy)</span>
+                  <input
+                    id="visitor-name"
+                    type="text"
+                    maxLength={16}
+                    autoComplete="given-name"
+                    placeholder="Masalan: Aziz"
+                    value={visitorName}
+                    onChange={(e) => onVisitorName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && ready) onStartShopping();
+                    }}
+                  />
+                  <small>Onlayn mijozlar uni tepangizda ko&apos;radi</small>
+                </label>
+              <button type="button" className="primary-cta title-cta" id="start-btn" disabled={!ready} onClick={onStartShopping}>
+                {ready ? (status.open ? "Do'konga kirish" : "Tashqaridan ko'rish") : "Do'kon tayyorlanmoqda…"}
+              </button>
+              <button type="button" className="title-settings" id="title-settings-btn" onClick={onOpenSettings}>
+                <Icon name="gear" size={18} /> Sozlamalar
+              </button>
+              {!ready && <span className="title-load" aria-hidden="true" />}
             </div>
-            <h1>OKA GO&apos;SHT 3D Market</h1>
-            <p className="title-sub">
-              Yorug&apos; va qulay 3D do&apos;konimizda telejka bilan yuring, kolbasa, qazi, sirlar,
-              xolodilnik va morozilnik eshiklarini ochib mahsulot tanlang va Aynex POS kassada
-              to&apos;lang.
-            </p>
-            <div className="controls-grid">
-              <div className="control-tip">
-                <div className="control-tip-title">💻 Kompyuter</div>
-                <div className="control-tip-desc">
-                  <b>WASD</b> — yurish • <b>Sichqoncha</b> — qarash
-                  <br />
-                  <b>Bosish / E</b> — olish / eshik • <b>B</b> — savat
-                </div>
-              </div>
-              <div className="control-tip">
-                <div className="control-tip-title">📱 Telefon va Planshet</div>
-                <div className="control-tip-desc">
-                  <b>Chap joystick</b> — yurish • <b>Surish</b> — qarash
-                  <br />
-                  Ustiga <b>bosing</b> yoki <b>+ Savatga</b>
-                </div>
-              </div>
-            </div>
-            <button type="button" className="primary-cta" id="start-btn" disabled={!ready} onClick={onStartShopping}>
-              {ready ? "Do'konga kirish →" : "Do'kon tayyorlanmoqda…"}
-            </button>
-            <div className="pos-ready-note">
-              Katalog: <span className="mono">{providerLabel}</span>
-            </div>
+            <ul className="title-tips">
+              {touchEnabled ? (
+                <>
+                  <li>
+                    <b>Yurish</b>
+                    <span>Chapdagi doirani suring</span>
+                  </li>
+                  <li>
+                    <b>Qarash</b>
+                    <span>Ekranni barmoq bilan suring</span>
+                  </li>
+                  <li>
+                    <b>Olish</b>
+                    <span>Mahsulot ustiga bosing</span>
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>
+                    <b>Yurish</b>
+                    <span>
+                      <Key>W</Key> <Key>A</Key> <Key>S</Key> <Key>D</Key>
+                    </span>
+                  </li>
+                  <li>
+                    <b>Qarash</b>
+                    <span>Sichqoncha bilan suring</span>
+                  </li>
+                  <li>
+                    <b>Olish, eshik ochish</b>
+                    <span>
+                      <Key>E</Key> yoki bosing
+                    </span>
+                  </li>
+                </>
+              )}
+            </ul>
           </div>
+          <div className="title-note">{demo ? 'Namoyish versiyasi' : providerLabel}</div>
         </div>
+      )}
+
+      {/* ==================== THE CAR ARRIVES ==================== */}
+      {mode === 'arrive' && (
+        <button type="button" className="arrive-skip" id="arrive-skip-btn" onClick={onSkipArrival}>
+          O&apos;tkazib yuborish
+        </button>
       )}
 
       {/* ==================== SHOPPING HUD ==================== */}
@@ -202,82 +263,45 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
         <div className="hud-layer" id="hud-root">
           <div className="hud-top">
             <div className="hud-left-cluster">
-              <div className="hud-pill">
-                <span className="brand-dot" />
-                <span className="hud-brand">OKA GO&apos;SHT</span>
-                <span className="hud-brand-text">• Aynex 3D</span>
+              <div className="hud-brand">
+                <OkaLogo height={40} />
               </div>
-
+              {onlinePanel}
               {cartCount > 0 && (
                 <button
                   type="button"
-                  className="guide-kassa-btn"
+                  className="hud-chip guide-kassa-btn"
                   id="guide-kassa-btn"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (inCheckoutZone) onEnterCheckout();
-                    else onGuideToCheckout();
-                  }}
+                  onClick={stop(inCheckoutZone ? onEnterCheckout : onGuideToCheckout)}
                 >
                   <span ref={compassArrowRef} className="guide-arrow">
-                    ➤
+                    <Icon name="arrow" size={17} fill />
                   </span>
                   <span>Kassaga</span>
-                  <span ref={compassDistRef} className="mono" />
+                  <span ref={compassDistRef} className="guide-dist tabular" />
                 </button>
               )}
             </div>
 
             <div className="hud-right-cluster">
-              {/* Quality Toggle (High / Low) for weak Android phones */}
-              <button
-                type="button"
-                className={`quality-pill-btn ${quality === 'high' ? 'is-high' : 'is-low'}`}
-                id="quality-toggle-btn"
-                title="Grafika sifati (Yuqori / Past)"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleQuality();
-                }}
-              >
-                {quality === 'high' ? '✨ Yuqori' : '⚡ Past'}
-              </button>
-
-              <button
-                type="button"
-                className={`hud-icon-btn ${touchEnabled ? 'is-active' : ''}`}
-                id="touch-toggle-btn"
-                title="Sensorli boshqaruv"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleTouch();
-                }}
-              >
-                📱
-              </button>
-              <button
-                type="button"
-                className="hud-icon-btn"
-                id="mute-btn"
-                title="Ovoz"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleMute();
-                }}
-              >
-                {muted ? '🔇' : '🔊'}
-              </button>
-              <button
-                type="button"
-                className="cart-btn"
-                id="cart-open-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenCart();
-                }}
-              >
-                <span>🛒</span>
-                <span className="cart-count-badge tabular" id="cart-badge">
+              <div className="hud-tools">
+                <button type="button" className="tool-btn" id="settings-btn" title="Sozlamalar" aria-label="Sozlamalar" onClick={stop(onOpenSettings)}>
+                  <Icon name="gear" />
+                </button>
+                <button
+                  type="button"
+                  className="tool-btn"
+                  id="mute-btn"
+                  title={muted ? 'Ovozni yoqish' : "Ovozni o'chirish"}
+                  aria-label={muted ? 'Ovozni yoqish' : "Ovozni o'chirish"}
+                  onClick={stop(onToggleMute)}
+                >
+                  <Icon name={muted ? 'mute' : 'sound'} />
+                </button>
+              </div>
+              <button type="button" className="cart-btn" id="cart-open-btn" aria-label="Savatni ochish" onClick={stop(onOpenCart)}>
+                <Icon name="cart" size={21} />
+                <span key={cartCount} className="cart-count-badge tabular" id="cart-badge">
                   {cartCount}
                 </span>
                 <span className="cart-total-text tabular" id="cart-total-pill">
@@ -287,177 +311,205 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
             </div>
           </div>
 
-          {/* Center Reticle */}
-          <div className={`reticle ${hasTarget ? 'targeted' : ''}`} id="reticle" />
+          <MiniCart items={cartItems} total={cartTotal} onOpen={onOpenCart} />
+          {miniMap}
 
-          {/* Cozy Hover / Aim Popup Card (name, price, "+ Savatga" button) */}
-          {hasTarget && (
-            <div className="hover-card" id="hover-card">
-              {hoverTarget.door ? (
-                <>
-                  <div className="hover-cat">
-                    {hoverTarget.door.kind === 'freezer_lid'
-                      ? 'MOROZILNIK (-18°C)'
-                      : 'XOLODILNIK / VITRINA'}
-                  </div>
-                  <div className="hover-name">
-                    {hoverTarget.door.kind === 'freezer_lid' ? '❄️' : '🚪'} {hoverTarget.door.label}
-                  </div>
-                  <button
-                    type="button"
-                    className="hover-cta-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onPickHovered();
-                    }}
-                  >
-                    {hoverTarget.door.isOpen ? 'Yopish (E)' : 'Ochish (E)'}
-                  </button>
-                </>
-              ) : hoverTarget.item ? (
-                <>
-                  <div className="hover-cat">
-                    {hoverTarget.item.product.categoryLabel} • PLU {hoverTarget.item.product.plu}
-                  </div>
-                  <div className="hover-name">{hoverTarget.item.product.name}</div>
-                  <div className="hover-price tabular">
-                    {formatUzs(hoverTarget.item.product.price)} / {hoverTarget.item.product.unit}
-                  </div>
-                  <button
-                    type="button"
-                    className="hover-cta-btn"
-                    id="hover-add-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onPickHovered();
-                    }}
-                  >
-                    + Savatga
-                  </button>
-                </>
-              ) : null}
-            </div>
-          )}
+          {!driving && <div className={`reticle ${hasTarget ? 'targeted' : ''}`} id="reticle" />}
 
-          {/* Checkout Zone Banner */}
-          {inCheckoutZone && (
-            <div className="checkout-banner" id="checkout-banner">
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 800, color: '#15803d' }}>
-                  Aynex POS Kassa
+          {/* What you look at, and the till when you stand at it: low in the middle, clear of the shelf */}
+          <div className="dock">
+            {driving && (
+              <div className="speed-card" id="speed-card">
+                <div className="speed-now">
+                  <b className="tabular" ref={speedRef}>
+                    0
+                  </b>
+                  <span>km/soat</span>
                 </div>
-                <div style={{ fontSize: 12, color: '#475569' }}>
-                  {cartCount > 0
-                    ? `${cartCount} ta • ${formatUzs(cartTotal)}`
-                    : 'Avval rastadan mahsulot tanlang'}
-                </div>
+                <span className="drift-badge" id="drift-badge" ref={driftRef}>
+                  DRIFT
+                </span>
+                <div className="speed-name">{CAR_NAMES[driving]}</div>
+                <button type="button" className="hover-cta-btn is-plain" id="car-exit-btn" onClick={stop(onToggleCar)}>
+                  Tushish <Key>F</Key>
+                </button>
               </div>
-              <button
-                type="button"
-                className="checkout-banner-btn"
-                id="checkout-enter-btn"
-                disabled={cartCount === 0}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onEnterCheckout();
-                }}
-              >
-                {cartCount > 0 ? 'Hisob-kitob (F)' : "Savat bo'sh"}
-              </button>
-            </div>
-          )}
+            )}
+            {nearCar && !driving && !hasTarget && (
+              <div className="hover-card" id="car-card">
+                <span className="thumb door-thumb">
+                  <Icon name="car" size={28} />
+                </span>
+                <div className="hover-text">
+                  <div className="hover-name">{CAR_NAMES[nearCar]}</div>
+                  <div className="hover-cat">Sinab ko&apos;rish mumkin</div>
+                </div>
+                <button type="button" className="hover-cta-btn is-plain" id="car-enter-btn" onClick={stop(onToggleCar)}>
+                  O&apos;tirish <Key>F</Key>
+                </button>
+              </div>
+            )}
+            {hasTarget && !driving && (
+              <div className="hover-card" id="hover-card">
+                {door ? (
+                  <>
+                    <span className="thumb door-thumb">
+                      <Icon name={door.kind === 'freezer_lid' ? 'snow' : 'door'} size={28} />
+                    </span>
+                    <div className="hover-text">
+                      <div className="hover-name">{door.label}</div>
+                      <div className="hover-cat">{door.kind === 'freezer_lid' ? 'Morozilnik, −18 °C' : 'Sovuq vitrina'}</div>
+                    </div>
+                    <button type="button" className="hover-cta-btn is-plain" onClick={stop(onPickHovered)}>
+                      {door.isOpen ? 'Yopish' : 'Ochish'} <Key>E</Key>
+                    </button>
+                  </>
+                ) : item ? (
+                  <>
+                    <ProductThumb model={item.product.visual.model} size={64} />
+                    <div className="hover-text">
+                      <div className="hover-name">{item.product.name}</div>
+                      <div className="hover-price tabular">
+                        {formatUzs(item.product.price)} <small>/ {item.product.unit}{item.product.unit === 'kg' ? ', 0,5 kg dan' : ''}</small>
+                      </div>
+                    </div>
+                    <button type="button" className="hover-cta-btn" id="hover-add-btn" onClick={stop(onPickHovered)}>
+                      Savatga <Key>E</Key>
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            )}
+            {inCheckoutZone && (
+              <div className="checkout-banner" id="checkout-banner">
+                <div>
+                  <b>Kassa</b>
+                  <span className="tabular">
+                    {cartCount > 0 ? `${cartCount} ta mahsulot, ${formatUzs(cartTotal)}` : 'Avval mahsulot tanlang'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="checkout-banner-btn"
+                  id="checkout-enter-btn"
+                  disabled={cartCount === 0}
+                  onClick={stop(onEnterCheckout)}
+                >
+                  {cartCount > 0 ? "To'lash" : "Savat bo'sh"} {cartCount > 0 && <Key>F</Key>}
+                </button>
+              </div>
+            )}
+          </div>
 
           {!touchEnabled && (
             <div className="desktop-hint">
-              WASD: Yurish • Sichqoncha bilan sudrang yoki bosing • E: Olish/Eshik • B: Savat • F:
-              Kassa
+              {driving ? (
+                <>
+                  <span>
+                    <Key>W</Key>
+                    <Key>S</Key> gaz, tormoz
+                  </span>
+                  <span>
+                    <Key>A</Key>
+                    <Key>D</Key> rul
+                  </span>
+                  <span>
+                    <Key>Space</Key> drift / tormoz
+                  </span>
+                  <span>
+                    <Key>H</Key> signal
+                  </span>
+                  <span>
+                    <Key>M</Key> xarita
+                  </span>
+                  <span>
+                    <Key>9</Key>/<Key>0</Key> mini xarita
+                  </span>
+                </>
+              ) : (
+                <>
+              <span>
+                <Key>W</Key>
+                <Key>A</Key>
+                <Key>S</Key>
+                <Key>D</Key> yurish
+              </span>
+              <span>
+                <Key>Space</Key> sakrash
+              </span>
+              <span>
+                <Key>E</Key> olish, ochish
+              </span>
+              <span>
+                <Key>B</Key> savat
+              </span>
+              <span>
+                <Key>M</Key> xarita
+              </span>
+              <span>
+                <Key>9</Key>/<Key>0</Key> mini xarita
+              </span>
+              <span>
+                <Key>V</Key> ko&apos;rinish
+              </span>
+                </>
+              )}
             </div>
           )}
 
-          {/* Touch Controls Layer (Phone & Tablet) */}
           {touchEnabled && (
             <div className="touch-layer is-visible">
-              <div className="joystick-zone">
-                <div
-                  ref={joyBaseRef}
-                  className="joystick-base"
-                  onTouchStart={(e) => {
-                    e.stopPropagation();
-                    const t = e.changedTouches[0];
-                    if (!t || !joyBaseRef.current) return;
-                    const rect = joyBaseRef.current.getBoundingClientRect();
-                    joyCenter.current = {
-                      x: rect.left + rect.width / 2,
-                      y: rect.top + rect.height / 2
-                    };
-                    joyTouchId.current = t.identifier;
-                    updateStick(t.clientX, t.clientY);
-                  }}
-                  onTouchMove={(e) => {
-                    if (joyTouchId.current === null) return;
-                    for (let i = 0; i < e.changedTouches.length; i++) {
-                      const t = e.changedTouches[i];
-                      if (t.identifier === joyTouchId.current) {
-                        updateStick(t.clientX, t.clientY);
-                        break;
-                      }
-                    }
-                  }}
-                  onTouchEnd={resetStick}
-                  onTouchCancel={resetStick}
-                  onMouseDown={(e) => {
-                    e.stopPropagation();
-                    if (!joyBaseRef.current) return;
-                    const rect = joyBaseRef.current.getBoundingClientRect();
-                    joyCenter.current = {
-                      x: rect.left + rect.width / 2,
-                      y: rect.top + rect.height / 2
-                    };
-                    joyMouseDown.current = true;
-                    updateStick(e.clientX, e.clientY);
-                    const onMove = (ev: MouseEvent) => {
-                      if (joyMouseDown.current) updateStick(ev.clientX, ev.clientY);
-                    };
-                    const onUp = () => {
-                      resetStick();
-                      window.removeEventListener('mousemove', onMove);
-                      window.removeEventListener('mouseup', onUp);
-                    };
-                    window.addEventListener('mousemove', onMove);
-                    window.addEventListener('mouseup', onUp);
-                  }}
-                >
-                  <div ref={joyKnobRef} className="joystick-knob" />
-                </div>
-                <span className="joystick-hint">Yurish</span>
-              </div>
-
+              <Joystick onMove={onTouchMove} />
               <div className="touch-actions">
-                {cartCount > 0 && (
+                {driving && (
+                  <>
+                    <button
+                      type="button"
+                      className="touch-drift-btn"
+                      aria-label="Ruchnoy tormoz / Drift"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        onTouchHandbrake?.(true);
+                      }}
+                      onPointerUp={(e) => {
+                        e.stopPropagation();
+                        onTouchHandbrake?.(false);
+                      }}
+                      onPointerCancel={() => onTouchHandbrake?.(false)}
+                      onPointerLeave={() => onTouchHandbrake?.(false)}
+                    >
+                      DRIFT
+                    </button>
+                    <button type="button" className="touch-jump-btn" aria-label="Signal" onClick={stop(onHorn)}>
+                      <Icon name="horn" size={24} />
+                    </button>
+                  </>
+                )}
+                {cartCount > 0 && !driving && (
                   <button
                     type="button"
                     className="touch-checkout-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (inCheckoutZone) onEnterCheckout();
-                      else onGuideToCheckout();
-                    }}
+                    onClick={stop(inCheckoutZone ? onEnterCheckout : onGuideToCheckout)}
                   >
-                    <span>💳</span>
+                    <Icon name="card" size={19} />
                     <span>Kassa</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  className={`touch-pick-btn ${hasTarget ? 'has-target' : ''}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPickHovered();
-                  }}
-                >
-                  <span className="touch-btn-plus">+</span>
-                  <span>Savatga</span>
-                </button>
+                {!driving && (
+                  <button type="button" className="touch-jump-btn" aria-label="Sakrash" onClick={stop(onJump)}>
+                    <Icon name="jump" size={24} />
+                  </button>
+                )}
+                {!driving && (
+                  <button
+                    type="button"
+                    className={`touch-pick-btn ${hasTarget ? 'has-target' : ''}`}
+                    onClick={stop(onPickHovered)}
+                  >
+                    <Icon name={door ? (door.kind === 'freezer_lid' ? 'snow' : 'door') : 'plus'} size={27} />
+                    <span>{door ? (door.isOpen ? 'Yopish' : 'Ochish') : 'Savatga'}</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -465,9 +517,10 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
       )}
 
       {/* ==================== TOASTS ==================== */}
-      <div className="toast-container">
+      <div className="toast-container" role="status">
         {toasts.map((t) => (
           <div key={t.id} className={`toast-item ${t.accent}`}>
+            <Icon name={TOAST_ICON[t.accent]} size={17} />
             {t.message}
           </div>
         ))}
@@ -482,49 +535,40 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
             if (e.target === e.currentTarget) onCloseCart();
           }}
         >
-          <div className="cart-drawer">
+          <div className="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-title">
             <div className="drawer-header">
-              <h2>🛒 Aravachangiz</h2>
-              <button type="button" className="close-btn" id="cart-close-btn" onClick={onCloseCart}>
-                ✕
+              <h2 id="cart-title">
+                Savat {cartCount > 0 && <span className="drawer-count tabular">{cartCount}</span>}
+              </h2>
+              <button type="button" className="close-btn" id="cart-close-btn" aria-label="Yopish" onClick={onCloseCart}>
+                <Icon name="close" size={18} />
               </button>
             </div>
             <div className="cart-list">
               {cartItems.length === 0 ? (
                 <div className="cart-empty">
-                  <div style={{ fontSize: 38, marginBottom: 8 }}>🛒</div>
-                  <div style={{ fontWeight: 800, color: '#1e293b' }}>
-                    Aravachangiz hozircha bo&apos;sh
-                  </div>
-                  <div style={{ fontSize: 13, marginTop: 4 }}>
-                    Rastalardan yoqqan mahsulotlarni tanlang
-                  </div>
+                  <Icon name="cart" size={44} />
+                  <b>Savat hozircha bo&apos;sh</b>
+                  <span>Javonlardan yoqqan mahsulotni tanlang</span>
                 </div>
               ) : (
-                cartItems.map((item) => (
-                  <div className="cart-row" key={item.productId}>
+                cartItems.map((i) => (
+                  <div className="cart-row" key={i.productId}>
+                    <ProductThumb model={i.visual.model} size={60} />
                     <div className="cart-row-info">
-                      <div className="cart-row-name">{item.name}</div>
+                      <div className="cart-row-name">{i.name}</div>
                       <div className="cart-row-sub tabular">
-                        {formatUzs(item.unitPrice)} × {item.quantity} ={' '}
-                        <b style={{ color: '#15803d' }}>{formatUzs(item.lineTotal)}</b>
+                        {formatUzs(i.unitPrice)} / {i.unit}
                       </div>
+                      <div className="cart-row-sum tabular">{formatUzs(i.lineTotal)}</div>
                     </div>
                     <div className="qty-controls">
-                      <button
-                        type="button"
-                        className="qty-btn"
-                        onClick={() => onDecrementItem(item.productId)}
-                      >
-                        −
+                      <button type="button" className="qty-btn" aria-label="Kamaytirish" onClick={() => onDecrementItem(i.productId)}>
+                        <Icon name="minus" size={16} />
                       </button>
-                      <span className="qty-val tabular">{item.quantity}</span>
-                      <button
-                        type="button"
-                        className="qty-btn"
-                        onClick={() => onIncrementItem(item.productId)}
-                      >
-                        +
+                      <span className="qty-val tabular">{i.unit === 'kg' ? formatQty(i.quantity, 'kg') : i.quantity}</span>
+                      <button type="button" className="qty-btn" aria-label="Ko'paytirish" onClick={() => onIncrementItem(i.productId)}>
+                        <Icon name="plus" size={16} />
                       </button>
                     </div>
                   </div>
@@ -533,18 +577,11 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
             </div>
             <div className="drawer-footer">
               <div className="total-line">
-                <span>Jami summa</span>
+                <span>Jami</span>
                 <strong className="tabular">{formatUzs(cartTotal)}</strong>
               </div>
-              <button
-                type="button"
-                className="primary-cta"
-                id="cart-go-checkout-btn"
-                disabled={cartItems.length === 0}
-                style={{ opacity: cartItems.length === 0 ? 0.45 : 1 }}
-                onClick={onEnterCheckout}
-              >
-                Kassaga o&apos;tish →
+              <button type="button" className="primary-cta" id="cart-go-checkout-btn" disabled={cartItems.length === 0} onClick={onEnterCheckout}>
+                Kassaga o&apos;tish
               </button>
               <button type="button" className="secondary-btn" onClick={onCloseCart}>
                 Xaridni davom ettirish
@@ -554,235 +591,151 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
         </div>
       )}
 
-      {/* ==================== CHECKOUT & RECEIPT MODAL ==================== */}
+      {/* ==================== CHECKOUT & RECEIPT ==================== */}
       {(mode === 'checkout' || mode === 'receipt') && (
         <div className="modal-backdrop" id="modal-backdrop">
-          <div className="checkout-card">
+          <div className="checkout-card" role="dialog" aria-modal="true">
             {mode === 'checkout' && scanState.active && (
               <>
-                <div className="brand-pill" style={{ marginBottom: 10 }}>
-                  <span className="brand-dot" />
-                  <span>AYNEX POS • KASSA SKANERI</span>
-                </div>
-                <h2 style={{ margin: '0 0 6px', fontSize: 20 }}>Mahsulotlar skanerlanmoqda...</h2>
-                <div className="scan-progress-box">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                    <span style={{ color: '#64748b' }}>Hozirgi mahsulot</span>
-                    <span className="mono" style={{ color: '#b8292f', fontWeight: 700 }}>
+                <h2>Mahsulotlar o&apos;tkazilmoqda</h2>
+                <div className="scan-now">
+                  <ProductThumb model={scannedModel} size={84} />
+                  <div>
+                    <b>{scanState.lastItemName}</b>
+                    <span className="tabular">
+                      {scanState.lastQty && `${scanState.lastQty}, `}
                       {scanState.scanned} / {scanState.totalUnits}
                     </span>
                   </div>
-                  <div style={{ fontSize: 16, fontWeight: 800, marginTop: 6 }}>
-                    {scanState.lastItemName}
-                  </div>
-                  <div className="scan-bar-track">
-                    <div
-                      className="scan-bar-fill"
-                      style={{
-                        width: `${
-                          scanState.totalUnits > 0
-                            ? Math.round((scanState.scanned / scanState.totalUnits) * 100)
-                            : 100
-                        }%`
-                      }}
-                    />
-                  </div>
+                </div>
+                <div className="scan-bar-track">
+                  <div
+                    className="scan-bar-fill"
+                    style={{ transform: `scaleX(${scanState.totalUnits > 0 ? scanState.scanned / scanState.totalUnits : 1})` }}
+                  />
                 </div>
                 <div className="total-line">
-                  <span>Hisoblangan summa</span>
+                  <span>Hisob</span>
                   <strong className="tabular">{formatUzs(scanState.runningTotal)}</strong>
                 </div>
+                <button type="button" className="secondary-btn" id="scan-skip-btn" onClick={onSkipScan}>
+                  Kutmasdan to&apos;lash
+                </button>
               </>
             )}
 
             {mode === 'checkout' && !scanState.active && (
               <>
-                <div className="drawer-header" style={{ marginBottom: 12 }}>
-                  <div>
-                    <div
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 800,
-                        color: '#b8292f',
-                        letterSpacing: '0.06em'
-                      }}
-                    >
-                      AYNEX POS TERMINAL #01
-                    </div>
-                    <h2 style={{ margin: '2px 0 0' }}>To&apos;lovni tasdiqlash</h2>
-                  </div>
-                  <button type="button" className="close-btn" onClick={onReturnToShopping}>
-                    ✕
+                <div className="drawer-header">
+                  <h2>To&apos;lov</h2>
+                  <button type="button" className="close-btn" aria-label="Yopish" onClick={onReturnToShopping}>
+                    <Icon name="close" size={18} />
                   </button>
                 </div>
-
-                <div
-                  style={{
-                    maxHeight: 165,
-                    overflowY: 'auto',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    marginBottom: 12
-                  }}
-                >
-                  {cartItems.map((item) => (
-                    <div
-                      key={item.productId}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        fontSize: 13,
-                        padding: '8px 10px',
-                        borderRadius: 10,
-                        background: '#f8f5f0'
-                      }}
-                    >
-                      <span>
-                        {item.name} <span style={{ color: '#64748b' }}>×{item.quantity}</span>
-                      </span>
-                      <span className="tabular" style={{ fontWeight: 700 }}>
-                        {formatUzs(item.lineTotal)}
-                      </span>
+                <div className="bill">
+                  {cartItems.map((i) => (
+                    <div className="bill-row" key={i.productId}>
+                      <ProductThumb model={i.visual.model} size={36} />
+                      <span className="bill-name">{i.name}</span>
+                      <span className="bill-count tabular">{formatQty(i.quantity, i.unit)}</span>
+                      <b className="tabular">{formatUzs(i.lineTotal)}</b>
                     </div>
                   ))}
                 </div>
-
-                <div
-                  className="total-line"
-                  style={{ padding: '10px 0', borderTop: '1px solid #e5e0d8' }}
-                >
-                  <span>Jami to&apos;lov</span>
-                  <strong className="tabular">{formatUzs(cartTotal)}</strong>
-                </div>
-
-                <div style={{ fontSize: 12, color: '#64748b', fontWeight: 700, marginTop: 8 }}>
-                  To&apos;lov usulini tanlang:
-                </div>
-                <div className="payment-methods">
-                  {(['card', 'qr', 'cash'] as PaymentMethod[]).map((m) => (
+                <div className="payment-methods" role="radiogroup" aria-label="To'lov usuli">
+                  {PAY.map((m) => (
                     <button
-                      key={m}
+                      key={m.id}
                       type="button"
-                      className={`pay-option ${selectedPay === m ? 'selected' : ''}`}
-                      onClick={() => setSelectedPay(m)}
+                      role="radio"
+                      aria-checked={selectedPay === m.id}
+                      className={`pay-option ${selectedPay === m.id ? 'selected' : ''}`}
+                      onClick={() => setSelectedPay(m.id)}
                     >
-                      {m === 'card'
-                        ? '💳 Uzcard / Humo'
-                        : m === 'qr'
-                          ? '📱 Click / Payme'
-                          : '💵 Naqd pul'}
+                      <Icon name={m.icon} size={24} />
+                      <b>{m.name}</b>
+                      <span>{m.note}</span>
                     </button>
                   ))}
                 </div>
-
-                <div className="modal-actions">
-                  <button type="button" className="secondary-btn" onClick={onReturnToShopping}>
-                    ← Do&apos;konga qaytish
-                  </button>
-                  <button
-                    type="button"
-                    className="primary-cta"
-                    id="checkout-pay-btn"
-                    disabled={paying}
-                    onClick={async () => {
-                      if (paying) return;
-                      setPaying(true);
-                      try {
-                        await onConfirmPayment(selectedPay);
-                      } finally {
-                        setPaying(false);
-                      }
-                    }}
-                  >
-                    {paying ? 'Yuborilmoqda...' : `To'lash • ${formatUzs(cartTotal)}`}
-                  </button>
+                <div className="total-line">
+                  <span>Jami</span>
+                  <strong className="tabular">{formatUzs(cartTotal)}</strong>
                 </div>
+                <button
+                  type="button"
+                  className="primary-cta"
+                  id="checkout-pay-btn"
+                  disabled={paying}
+                  onClick={async () => {
+                    if (paying) return;
+                    setPaying(true);
+                    try {
+                      await onConfirmPayment(selectedPay);
+                    } finally {
+                      setPaying(false);
+                    }
+                  }}
+                >
+                  {paying ? 'Yuborilmoqda…' : "To'lash"}
+                </button>
+                {demo && <p className="demo-note">Namoyish rejimi: haqiqiy pul yechilmaydi.</p>}
               </>
             )}
 
             {mode === 'receipt' && receipt && (
               <>
-                <div style={{ textAlign: 'center' }}>
-                  <div
-                    className="brand-pill"
-                    style={{
-                      background: 'rgba(22,163,74,0.12)',
-                      borderColor: 'rgba(22,163,74,0.35)',
-                      color: '#15803d'
-                    }}
-                  >
-                    ✓ TO&apos;LOV MUVAFFAQIYATLI YAKUNLANDI
-                  </div>
+                <div className="paid">
+                  <span className="paid-mark">
+                    <Icon name="check" size={30} />
+                  </span>
+                  <h2>Rahmat, xaridingiz tayyor</h2>
+                  {demo && <p className="demo-note">Namoyish rejimi: pul yechilmadi, chek namuna.</p>}
                 </div>
-
                 <div className="receipt-paper">
                   <div className="receipt-head">
                     <h3>{receipt.storeName}</h3>
-                    <div className="receipt-meta mono">
-                      Chek: {receipt.receiptNumber} • Fiskal: {receipt.fiscalSign}
+                    <div className="receipt-meta tabular">
+                      Chek {receipt.receiptNumber}
                       <br />
-                      Terminal: {receipt.terminalName} •{' '}
-                      {new Date(receipt.paidAt).toLocaleString('uz-UZ')}
+                      {new Date(receipt.paidAt).toLocaleString('uz-UZ')}, {receipt.terminalName}
                     </div>
                   </div>
                   <div className="receipt-items">
                     {receipt.payload.items.map((i) => (
                       <div className="receipt-line" key={i.productId}>
                         <span>
-                          {i.name} ({i.quantity}×)
+                          {i.name} <small className="tabular">{formatQty(i.quantity, i.unit)}</small>
                         </span>
-                        <span className="mono" style={{ fontWeight: 700 }}>
-                          {formatUzs(i.lineTotal)}
-                        </span>
+                        <span className="tabular">{formatUzs(i.lineTotal)}</span>
                       </div>
                     ))}
                   </div>
-                  <div
-                    className="receipt-line"
-                    style={{ fontSize: 12, color: '#475569', marginBottom: 6 }}
-                  >
-                    <span>To&apos;lov turi</span>
-                    <span>{payLabel[receipt.payload.paymentMethod]}</span>
-                  </div>
                   <div className="receipt-total">
-                    <span>JAMI TO&apos;LANDI</span>
-                    <span className="mono">{formatUzs(receipt.payload.total)}</span>
+                    <span>Jami</span>
+                    <span className="tabular">{formatUzs(receipt.payload.total)}</span>
+                  </div>
+                  <div className="receipt-line receipt-how">
+                    <span>{payName(receipt.payload.paymentMethod)}</span>
+                    <span className="tabular">Fiskal belgi {receipt.fiscalSign}</span>
                   </div>
                   <div className="receipt-barcode" />
                 </div>
-
                 <button
                   type="button"
-                  className="secondary-btn"
-                  id="toggle-json-btn"
-                  style={{ width: '100%' }}
-                  onClick={() => setShowJson((v) => !v)}
+                  className="primary-cta"
+                  id="new-shop-btn"
+                  onClick={() => {
+                    setShowJson(false);
+                    onNewSession();
+                  }}
                 >
-                  {showJson
-                    ? '▲ Aynex POS API JSON ni yashirish'
-                    : "▼ Aynex POS integratsiya JSON payloadini ko'rish"}
+                  Yangi xarid boshlash
                 </button>
-
-                {showJson && (
-                  <pre className="json-preview mono">
-                    {JSON.stringify(receipt.payload, null, 2)}
-                  </pre>
-                )}
-
-                <div className="modal-actions">
-                  <button
-                    type="button"
-                    className="primary-cta"
-                    id="new-shop-btn"
-                    onClick={() => {
-                      setShowJson(false);
-                      onNewSession();
-                    }}
-                  >
-                    Yangi xarid boshlash 🛒
-                  </button>
-                </div>
+                <button type="button" className="text-btn" id="toggle-json-btn" onClick={() => setShowJson((v) => !v)}>
+                  {showJson ? "Kassa ma'lumotini yashirish" : "Kassaga yuboriladigan ma'lumot (dasturchi uchun)"}
+                </button>
+                {showJson && <pre className="json-preview">{JSON.stringify(receipt.payload, null, 2)}</pre>}
               </>
             )}
           </div>

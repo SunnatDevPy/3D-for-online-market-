@@ -3,20 +3,33 @@ import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import { GameMode } from '../core/EventBus';
 import { ProductDTO } from '../integrations/posContract';
+import type { SoundManager } from '../audio/SoundManager';
+import { DOOR_SPOT, insideShop, type Place, streetRoute } from '../world/city';
 import { Point2D } from '../world/CollisionWorld';
 import { InputManager } from '../player/InputManager';
 import { CozyArchitecture } from './CozyArchitecture';
 import { CozyFixtures } from './CozyFixtures';
-import { ModelProducts, ShelfTags } from '../scene/ModelProducts';
+import { CustomStand } from '../custom/CustomStand';
+import { Decor, ModelProducts } from '../scene/ModelProducts';
+import { Figure, Sellers, Shoppers } from '../scene/People';
+import { ShelfTags } from '../scene/ShelfTags';
+import type { OnlineClient } from '../online/OnlineClient';
 import { Room } from '../scene/Room';
 import { DoorRuntime, SlidingDoors } from '../scene/SlidingDoors';
+import { Outdoors, type MapCarDot } from '../scene/Outdoors';
+import type { ShopStatus } from '../core/workHours';
 import { Street } from '../scene/Street';
-import { AdaptiveResolution, EnvCapture, GraphicsQuality, ScreenEffects } from '../scene/SceneLight';
+import { ThumbStudio } from '../scene/thumbs';
+import { Arrival } from '../scene/Arrival';
+import { EXTRAS } from '../core/extras';
+import type { Walker } from '../world/city';
+import { nextView, settings } from '../core/settings';
+import type { CarModel } from '../world/traffic';
+import { AdaptiveResolution, Brightness, EnvCapture, GraphicsQuality, ScreenEffects } from '../scene/SceneLight';
 import {
   FlyingItemSpec,
   FlyingProductArcs,
-  HoverOutlineHighlighter,
-  InstancedStoreProducts
+  HoverOutlineHighlighter
 } from './GltfProductCache';
 import { GroundedTrolley, TrolleyControlHandle, TrolleyVisualItem } from './GroundedTrolley';
 import {
@@ -27,10 +40,37 @@ import {
   EYE_HEIGHT,
   ItemPlacement,
   START,
+  START_PITCH,
   StoreLayoutResult,
   topPiece
 } from './StoreLayoutData';
 import { PosMonitorCanvas } from './StoreTextures';
+
+/** Metres a second; together a jump of about half a metre and two thirds of a second */
+/** Camera behind the shopper: metres back, to the right, up, and how far it looks down */
+const BEHIND = { yelka: { back: 1.9, right: 0.42, up: 0.12, down: 0.02 }, uzoq: { back: 4.4, right: 0.55, up: 0.8, down: 0.14 } };
+/** Nearer than this the shopper's own head would fill the picture */
+const TOO_CLOSE = 0.75;
+const JUMP_SPEED = 3.5;
+const GRAVITY = 10.5;
+
+/** The part of the map where a way round the fixtures has to be looked for */
+const AT_SHOP = { minX: -9, maxX: 9, minZ: -8.5, maxZ: 14.9 };
+const nearShop = (p: Point2D) => insideShop(p) || (Math.abs(p.x) < 8 && p.z > 8.5 && p.z < 14.5);
+
+/** Footpaths from here to a place; first round whatever stands between the shopper and the path. */
+function alongStreet(layout: StoreLayoutResult, here: Point2D, to: Point2D): Point2D[] {
+  const way = streetRoute(here, to);
+  const first = way[0];
+  if (layout.collision.clearLine(here, first, 0.37)) return way;
+  const area = {
+    minX: Math.min(here.x, first.x) - 6,
+    maxX: Math.max(here.x, first.x) + 6,
+    minZ: Math.min(here.z, first.z) - 6,
+    maxZ: Math.max(here.z, first.z) + 6
+  };
+  return [...layout.collision.findPath(here, first, 0.39, area), ...way.slice(1)];
+}
 
 export interface HoverTargetState {
   item: ItemPlacement | null;
@@ -40,13 +80,17 @@ export interface HoverTargetState {
 export interface SceneBridge {
   pickHovered(): void;
   guideToCheckout(): void;
+  /** Walks to a place in the street by itself */
+  walkTo(place: Place): void;
   resetPlayer(): void;
   setTouchMove(right: number, forward: number, sprint: boolean): void;
+  setTouchHandbrake(active: boolean): void;
+  jump(): void;
+  /** Sits down in the car beside the shopper, or gets out */
+  toggleCar(): void;
+  horn(): void;
   setInputEnabled(enabled: boolean): void;
 }
-
-/** Looks slightly up, so the sign is in the picture */
-const START_PITCH = 0.06;
 
 const IS_TEST = new URLSearchParams(window.location.search).has('test');
 
@@ -56,19 +100,46 @@ declare global {
       setPose(x: number, z: number, yawRad: number, pitchRad: number): void;
       hovered(): { item: string | null; door: string | null };
       player(): { x: number; y: number; z: number; doorOpen: boolean };
+      /** Walkers who are on their way into a shop or out of it */
+      customers(): Array<{ x: number; z: number; ours: boolean; door?: { x: number; z: number; nx: number; nz: number } }>;
+      /** The car somebody sits in */
+      car(): {
+        model: string;
+        x: number;
+        z: number;
+        y: number;
+        yaw: number;
+        v: number;
+        vLat: number;
+        drift: number;
+        pitch: number;
+        roll: number;
+        handbrake: boolean;
+        driven: number;
+        rearDriven: number;
+        wheelLift: number[];
+      } | null;
+      /** Loudness of the lasting sounds */
+      sound(): Promise<number>;
       scene: THREE.Scene;
+      camera: THREE.Camera;
     };
   }
 }
 
 interface StoreSceneProps {
   layout: StoreLayoutResult;
+  online: OnlineClient;
   mode: GameMode;
   quality: GraphicsQuality;
   takenUids: Set<string>;
   trolleyItems: TrolleyVisualItem[];
   flights: FlyingItemSpec[];
   hasItemsInCart: boolean;
+  status: ShopStatus;
+  onClosedDoor: () => void;
+  /** The shopper came to the end of the map */
+  onMapEdge: () => void;
   posMonitor: PosMonitorCanvas;
   scannerFlash: number;
   beltProduct: ProductDTO | null;
@@ -79,12 +150,26 @@ interface StoreSceneProps {
   onFlightArrive: (id: number, product: ProductDTO) => void;
   onCheckoutZoneChange: (inside: boolean) => void;
   onCompassUpdate: (distance: number, relativeAngleRad: number) => void;
-  onFootstep: () => void;
+  onFootstep: (snow: boolean) => void;
+  onJump: (landed: boolean) => void;
   /** The automatic door at the entrance starts to open or close */
   onAutoDoor: (opening: boolean) => void;
   onToggleCart: () => void;
+  sound: SoundManager;
   onInteractCheckout: () => void;
   onEscape: () => void;
+  /** The shopper sits in a car of the car park */
+  driving: CarModel | null;
+  /** A window such as the settings covers the picture */
+  paused: boolean;
+  onDrive: (model: CarModel | null) => void;
+  /** A car whose door can be opened from here */
+  onNearCar: (model: CarModel | null) => void;
+  /** Metres a second + drift intensity 0..1, for every picture */
+  onSpeed: (v: number, drift?: number) => void;
+  /** Live traffic & parked car dots shared with Minimap / Full Map */
+  mapCarsRef?: React.MutableRefObject<MapCarDot[]>;
+  onArrived: () => void;
   /** The shop is fully loaded and lit */
   onReady: () => void;
   /** The computer cannot keep up with the current resolution */
@@ -93,12 +178,17 @@ interface StoreSceneProps {
 
 const StoreSceneImpl: React.FC<StoreSceneProps> = ({
   layout,
+  online,
+  sound,
   mode,
   quality,
   takenUids,
   trolleyItems,
   flights,
   hasItemsInCart,
+  status,
+  onClosedDoor,
+  onMapEdge,
   posMonitor,
   scannerFlash,
   beltProduct,
@@ -110,10 +200,18 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
   onCheckoutZoneChange,
   onCompassUpdate,
   onFootstep,
+  onJump,
   onAutoDoor,
   onToggleCart,
   onInteractCheckout,
   onEscape,
+  driving,
+  paused,
+  onDrive,
+  onNearCar,
+  onSpeed,
+  mapCarsRef,
+  onArrived,
   onReady,
   onSlow
 }) => {
@@ -129,6 +227,29 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
   const stepAccum = useRef(0);
   const speedRatio = useRef(0);
   const autoPath = useRef<Point2D[]>([]);
+  const squeeze = useRef(0);
+  const stuck = useRef(0);
+  /** The knees give way when the shopper lands: from 1 down to 0 */
+  const dip = useRef(0);
+  /** Height over the ground and speed upwards */
+  const air = useRef({ y: 0, v: 0 });
+  const { garage } = layout;
+  const nearCar = useRef<CarModel | null>(null);
+  /** The shopper wants to get out: the car brakes first */
+  const wantsOut = useRef(false);
+  /** Looking round from the car, and seconds since the last time */
+  const around = useRef({ yaw: 0, pitch: 0, still: 9, back: 5.8 });
+  /** The camera glides from where it was when somebody sits down or gets out */
+  const glide = useMemo(() => ({ t: 1, pos: new THREE.Vector3(), q: new THREE.Quaternion() }), []);
+  /** How far the camera really is behind the shopper: 0 in the eyes, 1 as far as the chosen view goes */
+  const behind = useRef(0);
+  const reach = useRef(0);
+  const self = useMemo(() => new Figure('head_man', 'torso_jacket', '#2f4a6d'), []);
+  const selfPhase = useRef(0);
+  useEffect(() => () => self.dispose(), [self]);
+  const edgeTold = useRef(-99);
+  const people = useRef<Walker[]>([]);
+  const callers = useRef<Point2D[]>([]);
   const inZoneRef = useRef(false);
   const euler = useMemo(() => new THREE.Euler(0, 0, 0, 'YXZ'), []);
   const fwdVec = useMemo(() => new THREE.Vector3(), []);
@@ -172,6 +293,9 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
     (nx: number, ny: number): { item: ItemPlacement | null; door: DoorRuntime | null } => {
       ndc.set(nx, ny);
       raycaster.setFromCamera(ndc, camera);
+      // nothing between the camera and the shopper's back can be taken
+      raycaster.near = reach.current * 0.9;
+      raycaster.far = 5 + reach.current;
 
       const objects: THREE.Object3D[] = [
         ...Array.from(doorMap.current.keys()),
@@ -200,15 +324,58 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
     [camera, layout.items, ndc, raycaster]
   );
 
+  const startGlide = useCallback(() => {
+    glide.t = 0;
+    glide.pos.copy(camera.position);
+    glide.q.copy(camera.quaternion);
+  }, [camera, glide]);
+
+  const getOut = useCallback((): boolean => {
+    const car = garage.driving;
+    if (!car) return true;
+    const at = garage.leave();
+    if (!at) return false;
+    startGlide();
+    sound.playCarDoor(false);
+    playerPos.current.set(at.x, 0, at.z);
+    eyeY.current = layout.groundAt(at.x, at.z) + EYE_HEIGHT;
+    velocity.current.set(0, 0, 0);
+    pitch.current = 0;
+    wantsOut.current = false;
+    onDrive(null);
+    return true;
+  }, [garage, layout, onDrive, sound, startGlide]);
+
+  /** True when it had to do with a car */
+  const toggleCar = useCallback((): boolean => {
+    if (garage.driving) {
+      wantsOut.current = !getOut();
+      return true;
+    }
+    const car = EXTRAS.driving ? garage.near(playerPos.current) : null;
+    if (!car) return false;
+    startGlide();
+    sound.playCarDoor(false);
+    autoPath.current = [];
+    around.current = { yaw: 0, pitch: 0, still: 9, back: 5.8 };
+    garage.enter(car);
+    nearCar.current = null;
+    onNearCar(null);
+    onDrive(car.model);
+    return true;
+  }, [garage, getOut, onDrive, onNearCar, sound, startGlide]);
+
   // Latest callbacks refs for InputManager
   const cbRef = useRef({
     onPickItem,
     onToggleDoor,
     onToggleCart,
     onInteractCheckout,
-    onEscape
+    onEscape,
+    toggleCar,
+    sound
   });
-  cbRef.current = { onPickItem, onToggleDoor, onToggleCart, onInteractCheckout, onEscape };
+  cbRef.current = { onPickItem, onToggleDoor, onToggleCart, onInteractCheckout, onEscape, toggleCar, sound };
 
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -228,8 +395,18 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
           cbRef.current.onPickItem(hoveredItemRef.current);
         }
       },
+      onView: () => {
+        if (modeRef.current === 'shopping') nextView();
+      },
+      onHorn: () => {
+        if (garage.driving) cbRef.current.sound.playHorn();
+      },
       onTapPick: (clientX, clientY) => {
         if (modeRef.current !== 'shopping') return;
+        if (garage.driving) {
+          if (!manager.isTouchDevice) manager.requestPointerLock();
+          return;
+        }
         const rect = canvas.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
         const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -248,7 +425,10 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
         }
       },
       onToggleCart: () => cbRef.current.onToggleCart(),
-      onInteractCheckout: () => cbRef.current.onInteractCheckout(),
+      onInteractCheckout: () => {
+        if (modeRef.current === 'shopping' && cbRef.current.toggleCar()) return;
+        cbRef.current.onInteractCheckout();
+      },
       onEscape: () => cbRef.current.onEscape(),
       onPointerLockChange: () => {}
     });
@@ -258,20 +438,20 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
       manager.dispose();
       if (inputRef.current === manager) inputRef.current = null;
     };
-  }, [gl.domElement, raycastAt]);
+  }, [gl.domElement, raycastAt, garage]);
 
   useEffect(() => {
-    inputRef.current?.setEnabled(mode === 'shopping');
+    inputRef.current?.setEnabled(mode === 'shopping' && !paused);
     if (mode !== 'shopping') {
       hoveredItemRef.current = null;
       hoveredDoorRef.current = null;
       setHoveredItem(null);
       setHoveredDoorId(null);
       onHoverChange({ item: null, door: null });
-    } else {
+    } else if (!paused) {
       trolleyControlRef.current?.snap(playerPos.current, yaw.current);
     }
-  }, [mode, onHoverChange]);
+  }, [mode, paused, onHoverChange]);
 
   // Expose imperative actions to parent React App
   useEffect(() => {
@@ -285,7 +465,26 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
         }
       },
       guideToCheckout() {
-        autoPath.current = layout.collision.findPath(playerPos.current, CHECKOUT_ZONE_CENTER);
+        if (!getOut()) return;
+        const inside = layout.collision.findPath(DOOR_SPOT, CHECKOUT_ZONE_CENTER, 0.39, AT_SHOP);
+        const { x, z } = playerPos.current;
+        autoPath.current = nearShop({ x, z })
+          ? layout.collision.findPath({ x, z }, CHECKOUT_ZONE_CENTER, 0.39, AT_SHOP)
+          : [...alongStreet(layout, { x, z }, DOOR_SPOT), ...inside];
+      },
+      walkTo(place) {
+        if (!getOut()) return;
+        const { x, z } = playerPos.current;
+        const here = { x, z };
+        autoPath.current = insideShop(here)
+          ? [...layout.collision.findPath(here, DOOR_SPOT, 0.39, AT_SHOP), ...streetRoute(DOOR_SPOT, place)]
+          : alongStreet(layout, here, place);
+      },
+      toggleCar() {
+        if (modeRef.current === 'shopping') toggleCar();
+      },
+      horn() {
+        if (garage.driving) sound.playHorn();
       },
       resetPlayer() {
         playerPos.current.set(START[0], 0, START[1]);
@@ -299,11 +498,17 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
       setTouchMove(right: number, forward: number, sprint: boolean) {
         inputRef.current?.setTouchMove(right, forward, sprint);
       },
+      setTouchHandbrake(active: boolean) {
+        inputRef.current?.setTouchHandbrake(active);
+      },
+      jump() {
+        inputRef.current?.pressJump();
+      },
       setInputEnabled(enabled: boolean) {
         inputRef.current?.setEnabled(enabled);
       }
     };
-  }, [bridgeRef, layout]);
+  }, [bridgeRef, layout, garage, getOut, toggleCar, sound]);
 
   // Deterministic camera control for automated visual tests (only with ?test in the URL)
   useEffect(() => {
@@ -321,13 +526,37 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
         item: hoveredItemRef.current?.product.name ?? null,
         door: hoveredDoorRef.current?.id ?? null
       }),
+      sound: () => sound.level(),
+      customers: () => people.current.flatMap((w) => (w.errand ? [{ x: w.x, z: w.z, ours: w.errand.ours, door: w.errand.door }] : [])),
+      car: () => {
+        const c = garage.driving;
+        return (
+          c && {
+            model: c.model,
+            x: c.x,
+            z: c.z,
+            y: c.y,
+            yaw: c.yaw,
+            v: c.v,
+            vLat: c.vLat,
+            drift: c.drift,
+            pitch: c.pitch,
+            roll: c.roll,
+            handbrake: c.handbrake,
+            driven: c.driven,
+            rearDriven: c.rearDriven,
+            wheelLift: [...c.wheelLift]
+          }
+        );
+      },
       player: () => ({ x: playerPos.current.x, y: camera.position.y, z: playerPos.current.z, doorOpen: layout.gate.open }),
-      scene
+      scene,
+      camera
     };
     return () => {
       delete window.__shopTest;
     };
-  }, [scene, layout, camera]);
+  }, [scene, layout, camera, garage, sound]);
 
   // Trigger trolley bounce when a new item arrives
   const handleFlightArrive = useCallback(
@@ -351,6 +580,14 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
   useFrame(({ clock }, rawDt) => {
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     const elapsed = clock.getElapsedTime();
+    online.me.x = playerPos.current.x;
+    online.me.z = playerPos.current.z;
+    online.me.yaw = garage.driving ? garage.driving.yaw - Math.PI / 2 : yaw.current;
+    online.me.car = garage.driving ? garage.cars.indexOf(garage.driving) : -1;
+
+    garage.guests(online.state.others, dt);
+    self.root.visible = (mode === 'shopping' || mode === 'cart') && !garage.driving && reach.current > TOO_CLOSE;
+    if (mode === 'arrive') return; // <Arrival/> holds the camera
 
     if (mode === 'title') {
       const a = Math.sin(elapsed * 0.22) * 0.22;
@@ -371,10 +608,69 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
 
     // Active shopping camera & smooth locomotion (FOV 55, eye height ~1.6m, gentle head-bob)
     const input = inputRef.current;
+    const glideOn = () => {
+      if (glide.t >= 1) return;
+      glide.t = Math.min(1, glide.t + dt / 0.75);
+      const k = glide.t * glide.t * (3 - 2 * glide.t);
+      camera.position.lerpVectors(glide.pos, camera.position, k);
+      camera.quaternion.slerpQuaternions(glide.q, camera.quaternion, k);
+    };
+    const car = garage.driving;
+    if (input && mode === 'shopping' && car) {
+      const { dx, dy } = input.consumeLookDelta();
+      input.takeJump();
+      const a = around.current;
+      if (dx || dy) {
+        const { sensitivity } = settings();
+        a.yaw -= dx * 0.0026 * sensitivity;
+        a.pitch = Math.max(-0.5, Math.min(0.35, a.pitch - dy * 0.002 * sensitivity));
+        a.still = 0;
+      } else a.still += dt;
+      // after a look round the camera comes back behind the car
+      if (a.still > 1.3 && Math.abs(car.v) > 1) {
+        a.yaw = Math.atan2(Math.sin(a.yaw), Math.cos(a.yaw)) * Math.exp(-2.6 * dt);
+        a.pitch *= Math.exp(-2.6 * dt);
+      }
+      const move = input.getMoveVector();
+      garage.drive(
+        dt,
+        { gas: wantsOut.current ? 0 : move.forward, wheel: move.right, handbrake: wantsOut.current || input.isHandbrakeHeld() },
+        people.current
+      );
+      playerPos.current.set(car.x, 0, car.z);
+      onSpeed(Math.hypot(car.vx, car.vz) * (car.v < -0.2 ? -1 : 1), car.drift);
+      if (elapsed - edgeTold.current > 6 && layout.collision.atEdge(car.x, car.z, car.size.width / 2 + 0.1)) {
+        edgeTold.current = elapsed;
+        onMapEdge();
+      }
+
+      // Drift-aware chase camera: lags slightly behind heading toward velocity vector so sideways drifts look cinematic!
+      const spd = Math.hypot(car.vx, car.vz);
+      const slipOffset = spd > 3.2 && car.v > 0.5 ? Math.max(-0.42, Math.min(0.42, Math.atan2(car.vLat, Math.max(car.v, 1.5)) * 0.42)) : 0;
+      const goal = car.yaw - Math.PI / 2 + slipOffset + a.yaw;
+      yaw.current += Math.atan2(Math.sin(goal - yaw.current), Math.cos(goal - yaw.current)) * (1 - Math.exp(-(a.still < 0.2 ? 14 : 6.2) * dt));
+      const [bx, bz] = [Math.sin(yaw.current), Math.cos(yaw.current)];
+      let back = 1.2;
+      const most = 5.6 + 0.055 * spd + car.drift * 0.45;
+      while (back < most && layout.collision.openView(car.x + bx * (back + 0.4), car.z + bz * (back + 0.4))) back += 0.4;
+      back = Math.min(back, most);
+      a.back = back < a.back ? back : a.back + (back - a.back) * (1 - Math.exp(-3.5 * dt));
+      const tilt = -0.17 + a.pitch + car.pitch * 0.16;
+      camera.position.set(car.x + bx * a.back, car.y + 1.26 + a.back * Math.sin(-tilt), car.z + bz * a.back);
+      euler.set(tilt, yaw.current, -car.roll * 0.12, 'YXZ');
+      camera.quaternion.setFromEuler(euler);
+      glideOn();
+      if (wantsOut.current && spd < 1.2) {
+        if (!getOut()) wantsOut.current = false;
+      }
+      return;
+    }
+
     if (input && mode === 'shopping') {
       const { dx, dy } = input.consumeLookDelta();
-      yaw.current -= dx * 0.0023;
-      pitch.current = Math.max(-0.98, Math.min(0.88, pitch.current - dy * 0.0023));
+      const { sensitivity, view } = settings();
+      yaw.current -= dx * 0.0023 * sensitivity;
+      pitch.current = Math.max(-0.98, Math.min(0.88, pitch.current - dy * 0.0023 * sensitivity));
 
       const move = input.getMoveVector();
       let desiredVx = 0;
@@ -382,7 +678,8 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
 
       if (Math.abs(move.forward) > 0.02 || Math.abs(move.right) > 0.02) {
         autoPath.current = [];
-        const speed = move.sprint ? 4.2 : 3.05;
+        // the streets are long: outside a run is a real run
+        const speed = move.sprint ? (insideShop(playerPos.current) ? 4.2 : 6.2) : 3.05;
         fwdVec.set(-Math.sin(yaw.current), 0, -Math.cos(yaw.current));
         rightVec.set(Math.cos(yaw.current), 0, -Math.sin(yaw.current));
         const len = Math.hypot(move.forward, move.right);
@@ -395,11 +692,15 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
         const toX = next.x - playerPos.current.x;
         const toZ = next.z - playerPos.current.z;
         const dist = Math.hypot(toX, toZ);
-        if (dist < (autoPath.current.length > 1 ? 0.25 : 0.45)) {
+        const goal = autoPath.current[autoPath.current.length - 1];
+        // the new streets are far away: run there, and walk the last part
+        const far = Math.hypot(goal.x - playerPos.current.x, goal.z - playerPos.current.z) > 30;
+        if (dist < (autoPath.current.length > 1 ? (far ? 0.6 : 0.25) : 0.45)) {
           autoPath.current.shift();
         } else {
-          desiredVx = (toX / dist) * 3.2;
-          desiredVz = (toZ / dist) * 3.2;
+          const pace = insideShop(playerPos.current) ? 3.2 : far ? 7.5 : 4.6;
+          desiredVx = (toX / dist) * pace;
+          desiredVz = (toZ / dist) * pace;
           const targetYaw = Math.atan2(-toX, -toZ);
           let diff = targetYaw - yaw.current;
           while (diff > Math.PI) diff -= Math.PI * 2;
@@ -413,15 +714,42 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
       velocity.current.x += (desiredVx - velocity.current.x) * accelDamping;
       velocity.current.z += (desiredVz - velocity.current.z) * accelDamping;
 
+      // on an automatic walk nobody stands in the way for ever: after a moment the shopper squeezes past people, not past cars
+      if (stuck.current > 0.7 && layout.collision.movers.length) squeeze.current = elapsed + 1.2;
+      if (elapsed < squeeze.current) layout.collision.movers = layout.collision.movers.filter((m) => m.maxX - m.minX > 0.5 || m.maxZ - m.minZ > 0.5);
       const resolved = layout.collision.resolve(
         playerPos.current.x + velocity.current.x * dt,
         playerPos.current.z + velocity.current.z * dt,
         0.36
       );
+      const went = Math.hypot(resolved.x - playerPos.current.x, resolved.z - playerPos.current.z);
       playerPos.current.x = resolved.x;
       playerPos.current.z = resolved.z;
+      // something stands in the way for good, such as a closed door: stop walking by itself
+      stuck.current = autoPath.current.length > 0 && went < 0.4 * dt ? stuck.current + dt : 0;
+      if (stuck.current > 2.5) autoPath.current = [];
+      if (elapsed - edgeTold.current > 6 && layout.collision.atEdge(resolved.x, resolved.z)) {
+        edgeTold.current = elapsed;
+        onMapEdge();
+      }
 
-      const spd = Math.hypot(velocity.current.x, velocity.current.z);
+      const leap = air.current;
+      if (input.takeJump() && leap.y === 0) {
+        leap.v = JUMP_SPEED;
+        onJump(false);
+      }
+      if (leap.v !== 0 || leap.y > 0) {
+        leap.y += leap.v * dt;
+        leap.v -= GRAVITY * dt;
+        if (leap.y <= 0) {
+          leap.y = leap.v = 0;
+          dip.current = 1;
+          onJump(true);
+        }
+      }
+      dip.current = dip.current < 0.01 ? 0 : dip.current * Math.exp(-9 * dt);
+
+      const spd = leap.y > 0 ? 0 : Math.hypot(velocity.current.x, velocity.current.z);
       speedRatio.current = Math.min(1, spd / 3.2);
 
       if (speedRatio.current > 0.12) {
@@ -429,16 +757,55 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
         stepAccum.current += dt * (1.7 + speedRatio.current * 1.0);
         if (stepAccum.current >= 1) {
           stepAccum.current = 0;
-          onFootstep();
+          onFootstep(settings().snow && playerPos.current.z > 10.8);
         }
       }
 
       const headBob = Math.sin(bobTimer.current) * 0.022 * speedRatio.current;
       const eye = layout.groundAt(playerPos.current.x, playerPos.current.z) + EYE_HEIGHT;
       eyeY.current = Math.abs(eye - eyeY.current) < 1e-4 ? eye : eyeY.current + (eye - eyeY.current) * (1 - Math.exp(-9 * dt));
-      camera.position.set(playerPos.current.x, eyeY.current + headBob, playerPos.current.z);
-      euler.set(pitch.current, yaw.current, 0, 'YXZ');
+      camera.position.set(playerPos.current.x, eyeY.current + headBob + leap.y - 0.07 * Math.sin(Math.PI * dip.current), playerPos.current.z);
+      const b = view === 'koz' ? null : BEHIND[view];
+      euler.set(pitch.current - (b?.down ?? 0), yaw.current, 0, 'YXZ');
       camera.quaternion.setFromEuler(euler);
+      if (b) {
+        // as far back as there is room
+        const [sin, cos] = [Math.sin(yaw.current), Math.cos(yaw.current)];
+        const flat = Math.cos(pitch.current);
+        const { x, z } = playerPos.current;
+        let free = 0;
+        while (free < 1 && layout.collision.free(x + (sin * flat * b.back + cos * b.right) * (free + 0.06), z + (cos * flat * b.back - sin * b.right) * (free + 0.06), 0.16)) free += 0.06;
+        free = Math.min(1, free);
+        behind.current = free < behind.current ? free : behind.current + (free - behind.current) * (1 - Math.exp(-4 * dt));
+        const k = behind.current;
+        camera.position.x += (sin * flat * b.back + cos * b.right) * k;
+        camera.position.z += (cos * flat * b.back - sin * b.right) * k;
+        camera.position.y += (b.up - Math.sin(pitch.current) * b.back) * k;
+        const floor = layout.groundAt(camera.position.x, camera.position.z);
+        camera.position.y = Math.max(floor + 0.35, insideShop(camera.position) ? Math.min(2.85, camera.position.y) : camera.position.y);
+        reach.current = b.back * k;
+      } else reach.current = behind.current = 0;
+      glideOn();
+      self.root.position.set(playerPos.current.x, eyeY.current - EYE_HEIGHT + leap.y, playerPos.current.z);
+      const facing = yaw.current + Math.PI - self.root.rotation.y;
+      self.root.rotation.y += Math.atan2(Math.sin(facing), Math.cos(facing)) * (1 - Math.exp(-14 * dt));
+      selfPhase.current += spd * dt * 4.4;
+      self.walk(selfPhase.current, leap.y > 0 ? 0.5 : speedRatio.current);
+      if (insideShop(playerPos.current)) {
+        // both hands on the trolley
+        for (const arm of self.arm) {
+          arm.upper.rotation.x = -0.62;
+          arm.fore.rotation.x = -0.55;
+        }
+      }
+      self.head.rotation.x = -pitch.current * 0.6;
+
+      // a car beside the shopper
+      const beside = EXTRAS.driving && !insideShop(playerPos.current) ? (garage.near(playerPos.current)?.model ?? null) : null;
+      if (beside !== nearCar.current) {
+        nearCar.current = beside;
+        onNearCar(beside);
+      }
 
       // Checkout proximity & compass
       const dxC = CHECKOUT_ZONE_CENTER.x - playerPos.current.x;
@@ -485,14 +852,26 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
 
   return (
     <>
-      <color attach="background" args={['#141b2b']} />
+      <color attach="background" args={[status.open ? '#b4cfe6' : '#0a1020']} />
+      <ThumbStudio />
       <ScreenEffects quality={quality} />
+      <Brightness />
       {mode === 'shopping' && <AdaptiveResolution onSlow={onSlow} />}
 
       <Suspense fallback={null}>
         <Room />
         <CozyArchitecture />
-        <Street playerPosRef={playerPos} gate={layout.gate} onDoorMove={onAutoDoor} />
+        <Street playerPosRef={playerPos} callers={callers} gate={layout.gate} status={status} onClosedDoor={onClosedDoor} onDoorMove={onAutoDoor} />
+        <Outdoors
+          sound={sound}
+          gate={layout.gate}
+          garage={garage}
+          people={people}
+          callers={callers}
+          goods={layout.items}
+          mapCarsRef={mapCarsRef}
+          night={!status.open} quality={quality} you={playerPos} collision={layout.collision} groundAt={layout.groundAt} />
+        {mode === 'arrive' && <Arrival layout={layout} sound={sound} onDone={onArrived} />}
         <SlidingDoors
           registerDoorMesh={registerDoorMesh}
           unregisterDoorMesh={unregisterDoorMesh}
@@ -504,30 +883,24 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
           registerPickMesh={registerPickMesh}
           unregisterPickMesh={unregisterPickMesh}
         />
+        <Decor pieces={layout.decor} />
+        {layout.stand && <CustomStand />}
         <ShelfTags tags={layout.shelfTags} />
         <EnvCapture onReady={onReady} />
+        <primitive object={self.root} />
+        <Sellers playerPosRef={playerPos} />
+        <Shoppers online={online} groundAt={layout.groundAt} garage={garage} />
         <CozyFixtures
-          priceTags={layout.priceTags}
-          castShadow={false}
           hasItemsInCart={hasItemsInCart}
           posMonitor={posMonitor}
           scannerFlash={scannerFlash}
           beltProduct={beltProduct}
         />
 
-        <InstancedStoreProducts
-          zones={layout.zones}
-          items={layout.items}
-          takenUids={takenUids}
-          castShadow={false}
-          registerPickMesh={registerPickMesh}
-          unregisterPickMesh={unregisterPickMesh}
-        />
-
         <HoverOutlineHighlighter item={hoveredItem} />
 
         <GroundedTrolley
-          visible={mode === 'shopping' || mode === 'cart'}
+          visible={(mode === 'shopping' || mode === 'cart') && !driving}
           items={trolleyItems}
           playerPosRef={playerPos}
           playerYawRef={yaw}

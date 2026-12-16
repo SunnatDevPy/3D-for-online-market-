@@ -1,0 +1,17 @@
+node_modules
+dist
+data
+blender
+docs
+tests
+test-results
+playwright-report
+.git
+.env
+.env.*
+*.xlsx
+*.xls
+*.blend
+*.blend1
+*.log
+*.png

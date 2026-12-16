@@ -1,0 +1,34 @@
+services:
+  oka3d-game:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: oka3d-game
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8085"
+      TRUST_PROXY: "1"
+      SHOP_DATA: "/data/products"
+    volumes:
+      - ./data/products:/data/products:rw
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 320m
+    cpus: 1.0
+    networks:
+      - oka3d_net
+
+networks:
+  oka3d_net:
+    name: oka3d_net
+    driver: bridge
+    internal: true

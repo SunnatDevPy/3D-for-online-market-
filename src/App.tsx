@@ -3,24 +3,42 @@ import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { SoundManager } from './audio/SoundManager';
 import { CartStore } from './core/CartStore';
+import { loadCustomProducts } from './custom/customProducts';
+import { shopStatus } from './core/workHours';
 import { EventBus, GameMode } from './core/EventBus';
+import { OnlineClient } from './online/OnlineClient';
+import { EXTRAS } from './core/extras';
+import type { CarModel } from './world/traffic';
 import { MockPosProvider } from './integrations/mockPosProvider';
 import {
   CartItemDTO,
+  formatQty,
   PaymentMethod,
   PosOrderPayload,
   PosOrderReceipt,
   ProductDTO
 } from './integrations/posContract';
 import { DoorRuntime } from './scene/SlidingDoors';
-import { loadShopAssets } from './scene/assets';
+import { addCustomModels, getShopAssets, loadShopAssets } from './scene/assets';
 import { EXPOSURE, GraphicsQuality, TONE_MAPPING } from './scene/SceneLight';
 import { FlyingItemSpec } from './r3f/GltfProductCache';
-import { TrolleyVisualItem } from './r3f/GroundedTrolley';
+import { CART_SLOT_COUNT, TrolleyVisualItem } from './r3f/GroundedTrolley';
 import { buildStoreLayoutData, ItemPlacement, StoreLayoutResult, topPiece } from './r3f/StoreLayoutData';
 import { HoverTargetState, SceneBridge, StoreScene } from './r3f/StoreScene';
 import { PosMonitorCanvas } from './r3f/StoreTextures';
+import { CityMap, MiniMap, MINIMAP_SIZES } from './ui/CityMap';
+import type { MapCarDot } from './scene/Outdoors';
+import { OnlinePanel } from './ui/OnlinePanel';
+import { RotatePhone } from './ui/RotatePhone';
+import { SettingsPanel } from './ui/SettingsPanel';
 import { CompassHandle, ScanProgressState, ShopOverlay } from './ui/ShopOverlay';
+
+/** Not in the automated tests (unless ?kirish asks for it) and not for people who asked their computer for less movement */
+function arrivalWanted(): boolean {
+  const q = new URLSearchParams(window.location.search);
+  if (q.has('kirish')) return true;
+  return EXTRAS.arrival && !q.has('test') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 export const App: React.FC = () => {
   const posProvider = useMemo(() => new MockPosProvider(), []);
@@ -28,6 +46,7 @@ export const App: React.FC = () => {
   const cart = useMemo(() => new CartStore(bus), [bus]);
   const sound = useMemo(() => new SoundManager(), []);
   const posMonitor = useMemo(() => new PosMonitorCanvas(), []);
+  const online = useMemo(() => new OnlineClient(), []);
 
   const isTouchDefault = useMemo(
     () =>
@@ -65,8 +84,23 @@ export const App: React.FC = () => {
     scanned: 0,
     totalUnits: 0,
     lastItemName: '',
+    lastQty: '',
     runningTotal: 0
   });
+  /** Which of the two maps is open */
+  const [panel, setPanel] = useState<'online' | 'city' | null>(null);
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
+  const [minimapSize, setMinimapSize] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('minimap_size'));
+      if (Number.isInteger(saved) && saved >= 0 && saved < MINIMAP_SIZES.length) return saved;
+    } catch {
+      // ignore storage failure
+    }
+    return isTouchDefault ? 0 : 1;
+  });
+  const mapCarsRef = useRef<MapCarDot[]>([]);
   const [receipt, setReceipt] = useState<PosOrderReceipt | null>(null);
   const [toasts, setToasts] = useState<
     Array<{ id: number; message: string; accent: 'info' | 'success' | 'warn' }>
@@ -94,13 +128,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     setCatalogError(false);
-    Promise.all([posProvider.getCatalog(), loadShopAssets(isTouchDefault)])
-      .then(([cat, shop]) => {
+    Promise.all([posProvider.getCatalog(), loadShopAssets(isTouchDefault), loadCustomProducts()])
+      .then(([cat, shop, custom]) => {
         if (cancelled) return;
         const m = new Map<string, ProductDTO>();
-        for (const p of cat) m.set(p.id, p);
+        for (const p of [...cat, ...custom.map((c) => c.product)]) m.set(p.id, p);
         setCatalogMap(m);
-        setLayout(buildStoreLayoutData(cat, shop.data));
+        addCustomModels(custom);
+        setLayout(buildStoreLayoutData(cat, shop.data, custom));
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -111,6 +146,30 @@ export const App: React.FC = () => {
       cancelled = true;
     };
   }, [posProvider, catalogAttempt, isTouchDefault]);
+
+  // the door, the street and the title follow the clock of the shop
+  const [status, setStatus] = useState(() => shopStatus());
+  const wasOpen = useRef(status.open);
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      const next = shopStatus();
+      setStatus((old) => (next.note === old.note ? old : next));
+    }, 15_000);
+    return () => window.clearInterval(t);
+  }, []);
+  useEffect(() => {
+    if (wasOpen.current === status.open) return;
+    wasOpen.current = status.open;
+    pushToast(status.open ? "Do'kon ochildi" : "Do'kon yopildi. Ichkaridagilar xaridni tugatishi mumkin", 'info');
+  }, [status.open, pushToast]);
+
+  // counted as a visitor from the moment you walk in, not while the title is on the screen
+  const inside = mode !== 'title';
+  useEffect(() => {
+    if (!inside) return;
+    online.start();
+    return () => online.stop();
+  }, [inside, online]);
 
   useEffect(() => {
     pickedUids.current = new Set(takenUids);
@@ -147,7 +206,7 @@ export const App: React.FC = () => {
       sound.playPick();
       const fid = flightCounter.current++;
       setFlights((prev) => [...prev, { id: fid, product: item.product, start: item.position }]);
-      pushToast(`+1 ${item.product.name} telejkaga tushdi`, 'success');
+      pushToast(`${item.product.name}${item.product.unit === 'kg' ? ', 0,5 kg' : ''} savatga tushdi`, 'success');
     },
     [cart, pushToast, sound]
   );
@@ -156,10 +215,10 @@ export const App: React.FC = () => {
     (id: number, product: ProductDTO) => {
       setFlights((prev) => prev.filter((f) => f.id !== id));
       setTrolleyItems((prev) => {
-        if (prev.length >= 16) return prev;
+        if (prev.length >= CART_SLOT_COUNT) return prev;
         const used = new Set(prev.map((e) => e.slotIndex));
         let slot = 0;
-        while (used.has(slot) && slot < 16) slot++;
+        while (used.has(slot) && slot < CART_SLOT_COUNT) slot++;
         return [
           ...prev,
           {
@@ -200,13 +259,13 @@ export const App: React.FC = () => {
         setTakenUids((prev) => new Set(prev).add(topPiece(layout.items, match, prev).uid));
       }
       setTrolleyItems((prev) => {
-        if (prev.length >= 16) return prev;
+        if (prev.length >= CART_SLOT_COUNT) return prev;
         return [
           ...prev,
           {
             id: trolleyCounter.current++,
             product: prod,
-            slotIndex: prev.length % 16,
+            slotIndex: prev.length % CART_SLOT_COUNT,
             rotY: Math.random() * Math.PI * 2
           }
         ];
@@ -248,25 +307,33 @@ export const App: React.FC = () => {
       return;
     }
     setMode('checkout');
+    setScanState({ active: true, scanned: 0, totalUnits: 0, lastItemName: items[0].name, lastQty: '', runningTotal: 0 });
     const token = ++scanAbort.current;
 
     void (async () => {
-      const units: ProductDTO[] = [];
+      // what is weighed goes over the scale once, the rest is scanned piece by piece
+      const units: Array<{ prod: ProductDTO; sum: number; qty: string }> = [];
       for (const it of items) {
         const prod = catalogMap.get(it.productId);
         if (prod) {
-          for (let i = 0; i < it.quantity; i++) units.push(prod);
+          if (it.unit === 'kg') units.push({ prod, sum: it.lineTotal, qty: formatQty(it.quantity, 'kg') });
+          else for (let i = 0; i < it.quantity; i++) units.push({ prod, sum: prod.price, qty: '' });
         }
       }
       const totalUnits = units.length;
-      const delay = totalUnits > 6 ? 190 : 300;
+      // the pace of a real cashier; a full trolley goes a little faster, so that nobody waits long
+      const delay = Math.max(430, Math.min(820, 14_000 / totalUnits));
       let running = 0;
 
       for (let i = 0; i < totalUnits; i++) {
         if (token !== scanAbort.current) return;
-        const prod = units[i];
-        running += prod.price;
-        setBeltProduct(prod);
+        const { prod, sum, qty } = units[i];
+        setBeltProduct({ ...prod }); // a copy, so that the same thing rides the belt again
+        // first the thing slides over the belt, then comes the beep
+        sound.playSlide(qty !== '');
+        await new Promise<void>((r) => window.setTimeout(r, delay * 0.45));
+        if (token !== scanAbort.current) return;
+        running += sum;
         setScannerFlash((v) => v + 1);
         sound.playScannerBeep();
         posMonitor.renderScanning(prod.name, i + 1, totalUnits, running);
@@ -275,9 +342,10 @@ export const App: React.FC = () => {
           scanned: i + 1,
           totalUnits,
           lastItemName: prod.name,
+          lastQty: qty,
           runningTotal: running
         });
-        await new Promise<void>((r) => window.setTimeout(r, delay));
+        await new Promise<void>((r) => window.setTimeout(r, delay * 0.55));
       }
 
       if (token !== scanAbort.current) return;
@@ -286,6 +354,13 @@ export const App: React.FC = () => {
       setScanState((prev) => ({ ...prev, active: false }));
     })();
   }, [cart, catalogMap, posMonitor, pushToast, sound]);
+
+  const handleSkipScan = useCallback(() => {
+    scanAbort.current++;
+    setBeltProduct(null);
+    setScannerFlash(0);
+    setScanState((prev) => ({ ...prev, active: false }));
+  }, []);
 
   const handleConfirmPayment = useCallback(
     async (method: PaymentMethod) => {
@@ -345,16 +420,98 @@ export const App: React.FC = () => {
     posMonitor.renderIdle(0, 0);
     bridgeRef.current?.resetPlayer();
     setMode('shopping');
-    pushToast('Yangi xarid boshlandi! Yoqimli xaridlar!', 'success');
+    pushToast('Yangi xarid boshlandi', 'success');
   }, [cart, posMonitor, pushToast]);
 
   const handleCompassUpdate = useCallback((dist: number, relRad: number) => {
     compassRef.current?.update(dist, (-relRad * 180) / Math.PI - 90);
   }, []);
 
+  // the name above the head of the visitor, remembered on this device
+  const [visitorName, setVisitorName] = useState(() => {
+    try {
+      return localStorage.getItem('ism') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  useEffect(() => {
+    online.me.name = visitorName.trim();
+    try {
+      localStorage.setItem('ism', visitorName.trim());
+    } catch {
+      // private window: the name lives as long as the page
+    }
+  }, [online, visitorName]);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRef = useRef(settingsOpen);
+  settingsRef.current = settingsOpen;
+
+  const [driving, setDriving] = useState<CarModel | null>(null);
+  const [nearCar, setNearCar] = useState<CarModel | null>(null);
+  const speedRef = useRef<HTMLElement | null>(null);
+  const driftRef = useRef<HTMLElement | null>(null);
+  const handleSpeed = useCallback((v: number, drift = 0) => {
+    const text = String(Math.round(Math.abs(v) * 3.6));
+    if (speedRef.current && speedRef.current.textContent !== text) speedRef.current.textContent = text;
+    if (driftRef.current) {
+      const active = drift > 0.24 && Math.abs(v) > 2.4;
+      driftRef.current.classList.toggle('is-active', active);
+    }
+  }, []);
+
+  const handleResizeMinimap = useCallback((delta: -1 | 1) => {
+    setMinimapSize((prev) => {
+      const next = Math.max(0, Math.min(MINIMAP_SIZES.length - 1, prev + delta));
+      try {
+        localStorage.setItem('minimap_size', String(next));
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+  }, []);
+
+  // Global hotkeys: M toggles Full City Map, 9 shrinks Minimap, 0 enlarges Minimap
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (mode !== 'shopping' || settingsRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+
+      if (e.code === 'KeyM' && !e.repeat) {
+        e.preventDefault();
+        setPanel((p) => (p === 'city' ? null : 'city'));
+        return;
+      }
+      if ((e.code === 'Digit9' || e.code === 'Numpad9') && !e.repeat) {
+        e.preventDefault();
+        handleResizeMinimap(-1);
+        return;
+      }
+      if ((e.code === 'Digit0' || e.code === 'Numpad0') && !e.repeat) {
+        e.preventDefault();
+        handleResizeMinimap(1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mode, handleResizeMinimap]);
+  const handleArrived = useCallback(() => {
+    setMode((m) => (m === 'arrive' ? 'shopping' : m));
+    pushToast(status.open ? "Zinadan ko'tariling, eshik o'zi ochiladi" : `Do'kon yopiq. ${status.note}`, 'info');
+  }, [pushToast, status.open, status.note]);
+
   const handleSceneReady = useCallback(() => setSceneReady(true), []);
-  const handleFootstep = useCallback(() => sound.playFootstep(), [sound]);
-  const handleAutoDoor = useCallback((opening: boolean) => sound.playDoorToggle(opening), [sound]);
+  const handleFootstep = useCallback((snow: boolean) => sound.playFootstep(snow), [sound]);
+  const handleJump = useCallback((landed: boolean) => sound.playJump(landed), [sound]);
+  const handleAutoDoor = useCallback((opening: boolean) => sound.playAutoDoor(opening), [sound]);
+  const handleClosedDoor = useCallback(
+    () => pushToast(`Do'kon yopiq. ${status.note}`, 'warn'),
+    [pushToast, status.note]
+  );
+  const handleMapEdge = useCallback(() => pushToast("Xarita shu yerda tugaydi, orqaga qayting", 'info'), [pushToast]);
   const handleToggleCart = useCallback(
     () => setMode((m) => (m === 'shopping' ? 'cart' : m === 'cart' ? 'shopping' : m)),
     []
@@ -363,8 +520,16 @@ export const App: React.FC = () => {
     if (inCheckoutZone && cart.getTotalCount() > 0) handleEnterCheckout();
   }, [cart, handleEnterCheckout, inCheckoutZone]);
   const handleEscape = useCallback(() => {
+    if (settingsRef.current) {
+      setSettingsOpen(false);
+      return;
+    }
+    if (panelRef.current !== null) {
+      setPanel(null);
+      return;
+    }
     scanAbort.current++;
-    setMode((m) => (m === 'cart' || m === 'checkout' ? 'shopping' : m));
+    setMode((m) => (m === 'cart' || m === 'checkout' || m === 'arrive' ? 'shopping' : m));
   }, []);
 
   // Drawing denser than the screen removes the last shimmer on thin details. If the computer cannot
@@ -391,7 +556,7 @@ export const App: React.FC = () => {
         <Canvas
           id="game-canvas"
           dpr={dpr}
-          camera={{ fov: 55, near: 0.08, far: 55, position: [1, 1.42, 14.4] }}
+          camera={{ fov: 55, near: 0.08, far: 900, position: [1, 1.42, 14.4] }}
           gl={{
             antialias: true, // "Past" draws straight to the screen; "Yuqori" uses MSAA in EffectComposer
             powerPreference: 'high-performance',
@@ -402,12 +567,17 @@ export const App: React.FC = () => {
         >
           <StoreScene
             layout={layout}
+            online={online}
+            sound={sound}
             mode={mode}
             quality={quality}
             takenUids={takenUids}
             trolleyItems={trolleyItems}
             flights={flights}
             hasItemsInCart={cartCount > 0}
+            status={status}
+            onClosedDoor={handleClosedDoor}
+            onMapEdge={handleMapEdge}
             posMonitor={posMonitor}
             scannerFlash={scannerFlash}
             beltProduct={beltProduct}
@@ -419,10 +589,18 @@ export const App: React.FC = () => {
             onCheckoutZoneChange={setInCheckoutZone}
             onCompassUpdate={handleCompassUpdate}
             onFootstep={handleFootstep}
+            onJump={handleJump}
             onAutoDoor={handleAutoDoor}
             onToggleCart={handleToggleCart}
             onInteractCheckout={handleInteractCheckout}
             onEscape={handleEscape}
+            driving={driving}
+            paused={settingsOpen || panel === 'city'}
+            onDrive={setDriving}
+            onNearCar={setNearCar}
+            onSpeed={handleSpeed}
+            mapCarsRef={mapCarsRef}
+            onArrived={handleArrived}
             onReady={handleSceneReady}
             onSlow={handleSlow}
           />
@@ -432,40 +610,66 @@ export const App: React.FC = () => {
       <ShopOverlay
         mode={mode}
         ready={sceneReady}
-        quality={quality}
         muted={muted}
         touchEnabled={touchEnabled}
         providerLabel={posProvider.providerName}
+        demo={!posProvider.isLivePos}
+        status={status}
         cartItems={cartItems}
         cartCount={cartCount}
         cartTotal={cartTotal}
         hoverTarget={hoverTarget}
         inCheckoutZone={inCheckoutZone}
+        onlinePanel={
+          layout && (
+            <>
+              <OnlinePanel online={online} shop={getShopAssets().data} open={panel === 'online'} onToggle={() => setPanel((p) => (p === 'online' ? null : 'online'))} />
+              <CityMap
+                online={online}
+                shop={getShopAssets().data}
+                carsRef={mapCarsRef}
+                open={panel === 'city'}
+                onToggle={() => setPanel((p) => (p === 'city' ? null : 'city'))}
+                onWalk={(place) => {
+                  setPanel(null);
+                  bridgeRef.current?.walkTo(place);
+                  pushToast(`${place.name}: boryapmiz`, 'info');
+                }}
+              />
+            </>
+          )
+        }
+        miniMap={
+          layout && panel !== 'city' ? (
+            <MiniMap
+              online={online}
+              shop={getShopAssets().data}
+              carsRef={mapCarsRef}
+              sizeIndex={minimapSize}
+              driving={Boolean(driving)}
+              touchEnabled={touchEnabled}
+              onResize={handleResizeMinimap}
+              onOpenFullMap={() => setPanel('city')}
+            />
+          ) : null
+        }
         compassRef={compassRef}
         scanState={scanState}
         receipt={receipt}
         toasts={toasts}
         onStartShopping={() => {
-          setMode('shopping');
-          pushToast(
-            "Zinadan ko'tariling: eshik o'zi ochiladi. Telejka ichkarida kutyapti!",
-            'info'
-          );
+          sound.start();
+          if (arrivalWanted()) setMode('arrive');
+          else {
+            setMode('shopping');
+            handleArrived();
+          }
         }}
-        onToggleQuality={() => {
-          setQuality((q) => {
-            const next = q === 'high' ? 'low' : 'high';
-            pushToast(
-              next === 'high'
-                ? '✨ Yuqori sifat yoqildi'
-                : '⚡ Past sifat yoqildi (Telefonlar uchun maksimal FPS)',
-              'info'
-            );
-            return next;
-          });
+        onOpenSettings={() => {
+          setPanel(null);
+          setSettingsOpen(true);
         }}
         onToggleMute={() => setMuted(sound.toggleMute())}
-        onToggleTouch={() => setTouchEnabled((v) => !v)}
         onOpenCart={() => setMode('cart')}
         onCloseCart={() => setMode('shopping')}
         onIncrementItem={handleIncrementItem}
@@ -474,17 +678,41 @@ export const App: React.FC = () => {
         onGuideToCheckout={() => {
           setMode('shopping');
           bridgeRef.current?.guideToCheckout();
-          pushToast("Aynex POS kassaga yo'nalmoqda...", 'info');
+          pushToast("Kassaga boryapmiz", 'info');
         }}
         onEnterCheckout={handleEnterCheckout}
+        onSkipScan={handleSkipScan}
         onReturnToShopping={() => {
           scanAbort.current++;
           setMode('shopping');
         }}
         onConfirmPayment={handleConfirmPayment}
         onNewSession={handleNewSession}
+        onJump={() => bridgeRef.current?.jump()}
+        driving={driving}
+        nearCar={nearCar}
+        speedRef={speedRef}
+        driftRef={driftRef}
+        onToggleCar={() => bridgeRef.current?.toggleCar()}
+        onHorn={() => bridgeRef.current?.horn()}
+        onTouchHandbrake={(active) => bridgeRef.current?.setTouchHandbrake(active)}
+        onSkipArrival={handleArrived}
+        visitorName={visitorName}
+        onVisitorName={setVisitorName}
         onTouchMove={(r, f, s) => bridgeRef.current?.setTouchMove(r, f, s)}
       />
+      {settingsOpen && (
+        <SettingsPanel
+          quality={quality}
+          onQuality={setQuality}
+          touchEnabled={touchEnabled}
+          onToggleTouch={() => setTouchEnabled((v) => !v)}
+          muted={muted}
+          onToggleMute={() => setMuted(sound.toggleMute())}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      <RotatePhone />
     </div>
   );
 };

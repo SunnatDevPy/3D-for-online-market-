@@ -10,6 +10,8 @@ export interface InputCallbacks {
   onToggleCart(): void;
   onInteractCheckout(): void;
   onEscape(): void;
+  onHorn(): void;
+  onView(): void;
   onPointerLockChange(locked: boolean): void;
 }
 
@@ -18,6 +20,8 @@ export class InputManager {
   private touchMoveX = 0;
   private touchMoveY = 0;
   private touchSprint = false;
+  private touchHandbrake = false;
+  private jump = false;
   private lookDeltaX = 0;
   private lookDeltaY = 0;
   private _isPointerLocked = false;
@@ -74,6 +78,8 @@ export class InputManager {
       this.keys.clear();
       this.touchMoveX = 0;
       this.touchMoveY = 0;
+      this.touchHandbrake = false;
+      this.jump = false;
       this.mouseDown = false;
       this.activeLookTouchId = null;
       this.exitPointerLock();
@@ -106,6 +112,29 @@ export class InputManager {
     this.touchMoveX = Math.max(-1, Math.min(1, right));
     this.touchMoveY = Math.max(-1, Math.min(1, forward));
     this.touchSprint = sprint;
+  }
+
+  setTouchHandbrake(active: boolean): void {
+    this.touchHandbrake = active;
+  }
+
+  isHandbrakeHeld(): boolean {
+    return this.touchHandbrake || this.keys.has('Space');
+  }
+
+  held(code: string): boolean {
+    return this.keys.has(code);
+  }
+
+  pressJump(): void {
+    if (this.enabled) this.jump = true;
+  }
+
+  /** True once for every press */
+  takeJump(): boolean {
+    const was = this.jump;
+    this.jump = false;
+    return was;
   }
 
   getMoveVector(): MoveVector {
@@ -154,7 +183,24 @@ export class InputManager {
           this.callbacks.onPickCenter();
           return;
         }
+        if (e.code === 'Space') {
+          // somebody who walks through the buttons with the Tab key presses them with the space bar
+          if (e.target instanceof Element && e.target !== document.body && e.target.matches(':focus-visible')) return;
+          e.preventDefault();
+          if (!e.repeat) this.pressJump();
+          this.keys.add(e.code);
+          return;
+        }
+        if (e.code === 'KeyV') {
+          if (!e.repeat) this.callbacks.onView();
+          return;
+        }
+        if (e.code === 'KeyH') {
+          if (!e.repeat) this.callbacks.onHorn();
+          return;
+        }
         if (e.code === 'KeyF') {
+          if (e.repeat) return;
           this.callbacks.onInteractCheckout();
           return;
         }

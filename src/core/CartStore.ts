@@ -1,4 +1,4 @@
-import { CartItemDTO, ProductDTO } from '../integrations/posContract';
+import { CartItemDTO, ProductDTO, stepOf } from '../integrations/posContract';
 import { EventBus } from './EventBus';
 
 export class CartStore {
@@ -8,18 +8,19 @@ export class CartStore {
 
   addProduct(product: ProductDTO): boolean {
     const existing = this.items.get(product.id);
+    const step = stepOf(product.unit);
     if (existing) {
-      if (existing.quantity + 1 > product.stock) {
+      if (existing.quantity + step > product.stock) {
         this.bus.emit('toast:show', {
           message: `"${product.name}" omborda qolmadi`,
           accent: 'warn'
         });
         return false;
       }
-      existing.quantity += 1;
+      existing.quantity += step;
       existing.lineTotal = existing.quantity * existing.unitPrice;
     } else {
-      if (product.stock < 1) {
+      if (product.stock < step) {
         this.bus.emit('toast:show', {
           message: `"${product.name}" omborda qolmadi`,
           accent: 'warn'
@@ -33,8 +34,8 @@ export class CartStore {
         barcode: product.barcode,
         name: product.name,
         unitPrice: product.price,
-        quantity: 1,
-        lineTotal: product.price,
+        quantity: step,
+        lineTotal: step * product.price,
         unit: product.unit,
         visual: product.visual
       });
@@ -48,7 +49,7 @@ export class CartStore {
   decrementProduct(productId: string): void {
     const existing = this.items.get(productId);
     if (!existing) return;
-    existing.quantity -= 1;
+    existing.quantity -= stepOf(existing.unit);
     if (existing.quantity <= 0) {
       this.items.delete(productId);
     } else {
@@ -61,7 +62,7 @@ export class CartStore {
   removeProduct(productId: string): void {
     const existing = this.items.get(productId);
     if (!existing) return;
-    const count = existing.quantity;
+    const count = existing.quantity / stepOf(existing.unit);
     this.items.delete(productId);
     for (let i = 0; i < count; i++) {
       this.bus.emit('cart:item-removed', { productId });
@@ -82,9 +83,10 @@ export class CartStore {
     return Array.from(this.items.values()).map((item) => ({ ...item }));
   }
 
+  /** Pieces taken from the shelves: every half kilo is one */
   getTotalCount(): number {
     let total = 0;
-    for (const item of this.items.values()) total += item.quantity;
+    for (const item of this.items.values()) total += item.quantity / stepOf(item.unit);
     return total;
   }
 

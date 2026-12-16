@@ -217,35 +217,38 @@ def disc_cap(r, y, cx, cz, h, uv, segs=12):
 def slab(r, h, arc, segs=24):
     """Cheese wheel, or the part of it that is left: the cut faces show CAP_A. A cut faces the shopper."""
     if arc >= 360:
-        e = .010
-        return lathe_y([(0, -h / 2, 'side', 0), (r - e, -h / 2, 'side', .02), (r, -h / 2 + e, 'side', .08), (r, h / 2 - e, 'side', .92),
-                        (r - e * .3, h / 2 - e * .3, 'side', .97), (r - e, h / 2, 'side', 1.0), (r - e, h / 2, 'lid', .98), (0, h / 2, 'lid', 0)], segs)
+        e = min(.014, h * .3)
+        bow = [(r - e * (1 - math.cos(q)), h / 2 - e * (1 - math.sin(q)), q) for q in np.linspace(0, math.pi / 2, 4)]
+        return lathe_y([(0, -h / 2, 'side', 0), (r - e, -h / 2, 'side', .02), (r - e * .3, -h / 2 + e * .3, 'side', .05), (r, -h / 2 + e, 'side', .08)]
+                       + [(a, y, 'side', .92 + .08 * q / (math.pi / 2)) for a, y, q in bow] + [(r - e, h / 2, 'lid', .98), (0, h / 2, 'lid', 0)], segs)
     a = math.radians(arc)
-    k = max(4, int(segs * arc / 360))
+    k = max(6, int(segs * 1.7 * arc / 360))
     th = np.linspace(0, a, k + 1) + (math.pi if arc == 180 else math.pi / 2 + .25)      # angle from +x, y up
     rim = np.stack([np.cos(th), np.sin(th)], 1)
-    e = .008
+    e = .015
+    bow = [(r - e * (1 - math.cos(q)), h / 2 - e * (1 - math.sin(q))) for q in np.linspace(0, math.pi / 2, 5)]
+    prof = [(q, -y) for q, y in bow[::-1]] + bow
     P = np.stack([np.stack([rim[:, 0] * q, np.full(k + 1, y), -rim[:, 1] * q * (1 if arc != 180 else -1)], 1)
-                  for q, y in ((r - e, -h / 2), (r, -h / 2 + e), (r, h / 2 - e), (r - e, h / 2))])
+                  for q, y in prof])
     if arc == 180:
         P[..., 2] = -np.abs(P[..., 2])
-    v, u, n, t = grid_mesh(P, np.stack([side_uv((th - th[0]) / a * TAU * .9, t) for t in (0, .1, .9, 1)]))
+    v, u, n, t = grid_mesh(P, np.stack([side_uv((th - th[0]) / a * TAU * .9, t) for t in [(y / h) + .5 for _, y in prof]]))
     parts = [(v, u, n if (n * v * [1, 0, 1]).sum() > 0 else -n, t)]
-    for row, sg in ((P[3], 1), (P[0], -1)):
+    for row, sg in ((P[-1], 1), (P[0], -1)):
         V = np.concatenate([[[0, sg * h / 2, 0]], row])
         uv = np.stack([CAP_B[0] + CAP_B[2] * V[:, 0] / r, CAP_B[1] + CAP_B[2] * V[:, 2] / r], 1)
         i = np.arange(1, k + 1)
         parts.append((V, uv, np.tile([0, float(sg), 0], (len(V), 1)), np.stack([np.zeros_like(i), i, i + 1], 1)))
     for end, sg in ((0, -1), (-1, 1)):
         c = P[:, end]
-        V = np.array([[0, -h / 2, 0], c[0], c[1], c[2], c[3], [0, h / 2, 0]])
+        V = np.array([[0, -h / 2, 0], *c, [0, h / 2, 0]])
         q = np.hypot(V[:, 0], V[:, 2]) / r
         uv = np.stack([CAP_A[0] + CAP_A[2] * (q * 1.9 - .95) * sg, CAP_A[1] + CAP_A[2] * V[:, 1] / r * 1.9], 1)
         d = c[0] * [1, 0, 1] / np.linalg.norm(c[0] * [1, 0, 1])
         nn = np.cross(d, [0, 1, 0])
         mid = P[0].mean(0) * [1, 0, 1]
         nn = -nn if nn @ mid > 0 else nn
-        parts.append((V, uv, np.tile(nn, (6, 1)), np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]])))
+        parts.append((V, uv, np.tile(nn, (len(V), 1)), np.array([[0, i, i + 1] for i in range(1, len(V) - 1)])))
     v, u, n, t = outward(merge(parts))
     return v, u, n, t
 
@@ -272,6 +275,151 @@ def meat_cut(hw, hh, length, seed, segs=18, rings=9):
     return clean(merge([grid_mesh(np.stack(P), np.stack(U)), grid_mesh(Q, V)]))
 
 
+def round_bread(r, h, kind):
+    """Flat bread with a thick rim and a stamped middle, a bun, or a bun pinched into three corners."""
+    y = lambda q: (q - .5) * h  # noqa: E731
+    if kind == 'patir':
+        rows = [(0, 0, 'side', 0), (.86, 0, 'side', .10), (.97, .18, 'side', .40), (1, .45, 'side', .70), (.96, .76, 'side', 1), (.96, .76, 'lid', .98),
+                (.86, .96, 'lid', .88), (.74, .98, 'lid', .76), (.60, .74, 'lid', .62), (.48, .50, 'lid', .50), (.24, .46, 'lid', .25), (0, .50, 'lid', 0)]
+    elif kind == 'pizza':
+        rows = [(0, 0, 'side', 0), (.92, 0, 'side', .2), (1, .5, 'side', .8), (.97, .85, 'side', 1), (.97, .85, 'lid', .98), (.90, 1, 'lid', .90), (.80, .68, 'lid', .80), (0, .72, 'lid', 0)]
+    else:
+        rows = [(0, 0, 'side', 0), (.80, 0, 'side', .10), (.96, .18, 'side', .45), (1, .38, 'side', .75), (.95, .62, 'side', 1), (.95, .62, 'lid', .99), (.80, .82, 'lid', .82),
+                (.52, .95, 'lid', .54), (.25, .99, 'lid', .26), (0, 1, 'lid', 0)]
+    v, u, n, t = lathe_y([(r * a, y(b), z, q) for a, b, z, q in rows], 20 if kind == 'patir' else 14)
+    if kind == 'pillow':
+        k = 1 + .17 * np.cos(3 * np.arctan2(v[:, 0], v[:, 2]))
+        v = v * np.stack([k, np.ones(len(v)), k], 1)
+    return v, u, n, t
+
+
+def pouch(hx, h, hz, segs=20):
+    """Stand-up bag: oval at the bottom, flat sealed edge on top."""
+    th = np.linspace(0, TAU, segs + 1)
+    P, U = [], []
+    for q in (0, .02, .10, .25, .45, .65, .82, .93, 1):
+        d = hz * (1 - max(0, (q - .10) / .84) ** 1.7) if q < .94 else 0
+        k = .97 if q < .02 else 1
+        e = 2 / 2.6
+        c, si = np.cos(th), np.sin(th)
+        P.append(np.stack([-hx * k * np.sign(c) * np.abs(c) ** e, np.full_like(th, (q - .5) * h), max(d * k, .0012) * np.sign(si) * np.abs(si) ** e], 1))
+        U.append(side_uv(th, q))
+    P.insert(0, P[0] * [0, 1, 0])
+    U.insert(0, U[0])
+    return outward(clean(grid_mesh(np.stack(P), np.stack(U))))
+
+
+def eggs(hx, h, hz, grid):
+    """A tray of eggs. Seen from above the texture shows the same grid of eggs, see look 'eggs' in build_textures.py."""
+    gx, gz = grid
+    k = 4
+    X, Z = np.meshgrid(np.linspace(-1, 1, gx * k + 1), np.linspace(-1, 1, gz * k + 1))
+    lx, lz = ((X * .5 + .5) * gx) % 1 * 2 - 1, ((Z * .5 + .5) * gz) % 1 * 2 - 1
+    dome = np.sqrt(np.clip(1 - (lx ** 2 + lz ** 2) / .86, 0, 1))
+    Y = (-.5 + .42 + .58 * dome) * h
+    P = np.stack([X * hx, Y, Z * hz], -1)
+    U = np.stack([SIDE[0] + (SIDE[2] - SIDE[0]) * (X * .5 + .5), SIDE[1] + (SIDE[3] - SIDE[1]) * (.5 - Z * .5)], -1)
+    parts = [grid_mesh(P, U)]
+    v, u, n, t = parts[0]
+    n = np.where(n[:, 1:2] < 0, -n, n)
+    parts = [(v, u, n, t)]
+    for edge, uv, out, along in ((P[-1], U[-1], (0, 0, 1), gx), (P[0], U[0], (0, 0, -1), gx), (P[:, -1], U[:, -1], (1, 0, 0), gz), (P[:, 0], U[:, 0], (-1, 0, 0), gz)):
+        low = edge.copy()
+        low[:, 1] = -h / 2
+        mid = (edge + low) / 2 + np.array(out) * .006
+        q = np.linspace(0, 1, len(edge))
+        half = .5 / (gz if along == gx else gx)
+        rows = []
+        for t_ in (0, .55, 1):                         # the side shows one row of eggs of the same picture
+            if along == gx:
+                rows.append(np.stack([uv[:, 0], np.full(len(q), SIDE[1] + (SIDE[3] - SIDE[1]) * half * (2 - 1.9 * t_))], 1))
+            else:
+                rows.append(np.stack([np.full(len(q), SIDE[0] + (SIDE[2] - SIDE[0]) * half * (2 - 1.9 * t_)), uv[:, 1]], 1))
+        V = np.concatenate([edge, mid, low])
+        m = len(edge)
+        i = np.arange(m - 1)
+        T = np.concatenate([np.stack([a + i, a + i + 1, a + m + i + 1], 1) for a in (0, m)] + [np.stack([a + i, a + m + i + 1, a + m + i], 1) for a in (0, m)])
+        parts.append((V, np.concatenate(rows), np.tile(np.array(out, float), (len(V), 1)), T))
+    return outward(merge(parts))
+
+
+def bent(points, radii, uv=None, segs=6):
+    """Tube through points; uv puts the whole tube on one spot of the picture."""
+    pts, rings, us = np.array(points, float), [], []
+    th = np.linspace(0, TAU, segs + 1)
+    for i, r in enumerate(radii):
+        d = pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]
+        d /= np.linalg.norm(d)
+        a = np.cross(d, [0, 0, 1.0] if abs(d[2]) < .8 else [1.0, 0, 0])
+        a /= np.linalg.norm(a)
+        b = np.cross(d, a)
+        rings.append(pts[i] + r * (np.cos(th)[:, None] * a + np.sin(th)[:, None] * b))
+        us.append(side_uv(th, i / (len(radii) - 1)) if uv is None else np.tile(np.array(uv, float), (segs + 1, 1)))
+    v, u, n, t = grid_mesh(np.stack(rings), np.stack(us))
+    mid = np.repeat(pts[:len(radii)], segs + 1, 0)
+    n = np.where(((v - mid) * n).sum(1, keepdims=True) < 0, -n, n)
+    return outward((v, u, n, t))
+
+
+def pepper(at, d, length, r, uv=None):
+    at, d = np.array(at, float), np.array(d, float) / np.linalg.norm(d)
+    q = np.linspace(0, 1, 6)
+    pts = [at + d * length * k + np.array([0, -.16 * length * k * k, 0]) for k in q]
+    return bent(pts, [r * a for a in (.30, .62, 1, .92, .60, .04)], uv)
+
+
+def chili_string(length, seed):
+    """Dried red peppers tied to a string; hangs from its origin."""
+    rng = np.random.default_rng(seed)
+    parts = [bent([(0, 0, 0), (0, -length * .5, .002), (0, -length * .98, 0)], [.0016] * 3, (.5, SIDE[1] + .01), 4)]
+    for i in range(24):
+        y = -.05 - (length - .14) * i / 24
+        a = i * 2.4 + rng.uniform(-.4, .4)
+        parts.append(pepper((0, y, 0), (math.cos(a) * .75, -.75 - rng.uniform(0, .5), math.sin(a) * .75), rng.uniform(.060, .085), rng.uniform(.0075, .0105)))
+    return merge(parts)
+
+
+LEAF = np.array([(0, -.16), (.42, -.38), (.46, .02), (.82, .30), (.34, .40), (0, 1), (-.34, .40), (-.82, .30), (-.46, .02), (-.42, -.38)])
+
+
+def ivy(half, sag, seed):
+    """Garland of ivy with a few peppers, along x."""
+    rng = np.random.default_rng(seed)
+    line = lambda x: np.array([x, -sag * (1 - (x / half) ** 2) + .012 * math.sin(x * 19), 0])  # noqa: E731
+    xs = np.linspace(-half, half, 12)
+    parts = [bent([line(x) for x in xs], [.0022] * 12, (.06, SIDE[1] + .02), 4)]
+    for i in range(54):
+        x = -half + 2 * half * (i + rng.uniform(.1, .9)) / 54
+        r = rot(rng.uniform(-.7, .7), rng.uniform(-.5, .6), rng.uniform(0, TAU))
+        k = rng.uniform(.020, .034)
+        P = np.concatenate([[[0, .10, .10]], np.stack([LEAF[:, 0], LEAF[:, 1], np.zeros(10)], 1)]) * k @ r.T + line(x) + [0, 0, rng.uniform(.004, .022)]
+        uv = np.stack([SIDE[0] + (SIDE[2] - SIDE[0]) * (.5 + .5 * np.r_[0, LEAF[:, 0]]), SIDE[1] + (SIDE[3] - SIDE[1]) * (.28 + .7 * np.r_[.1, LEAF[:, 1]].clip(-.38, 1))], 1)
+        i0 = np.arange(1, 11)
+        T = np.stack([np.zeros(10, int), i0, i0 % 10 + 1], 1)
+        nn = r @ np.array([0, 0, 1.0])
+        nn = nn if nn[2] > 0 else -nn
+        for sg in (1, -1):
+            parts.append(outward((P, uv, np.tile(nn * sg, (11, 1)), T)))
+    for x in (-half * .72, -half * .2, half * .35, half * .8):
+        parts.append(pepper(line(x), (rng.uniform(-.3, .3), -1, .1), .075, .0085, (CAP_A[0], CAP_A[1])))
+    return merge(parts)
+
+
+def bunch(r, length, n, seed):
+    """Sausages or dried meat hanging side by side from one hook."""
+    rng = np.random.default_rng(seed)
+    parts = []
+    for i in range(n):
+        ln = length * rng.uniform(.82, 1)
+        v, u, nn, t = tube(r, r * .92, ln, 2.1, 9, 3, r * 1.1, sag=r * .8, wob=.03, seed=seed + i, both_ends=True)
+        a = TAU * i / n
+        o = np.array([math.cos(a), 0, math.sin(a)]) * (r * (1.1 if n < 4 else 1.75))
+        R = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)
+        parts.append((v @ R.T + o + [0, -ln / 2 - .05, 0], u, nn @ R.T, t))
+        parts.append(bent([(0, 0, 0), o + [0, -.05, 0]], [.0012, .0012], (CAP_A[0], CAP_A[1]), 4))
+    return merge(parts)
+
+
 def make_product(s):
     sh = s['shape']
     if sh == 'sdf':
@@ -280,6 +428,24 @@ def make_product(s):
         return a['v'], a['u'], a['n'], a['t']
     d = s['dims']
     seed = sum(map(ord, s['key']))
+    if sh in ('patir', 'bun', 'pillow'):
+        return round_bread(*d, 'pizza' if s['look'] == 'pizza' else sh)
+    if sh == 'pouch':
+        return pouch(*d)
+    if sh == 'sack':
+        v, u, n, t = prism(*d, .05, edge=.022)
+        k = 1 + .16 * np.sin(v[:, 0] * 23 + 1) * np.cos(v[:, 1] * 17)
+        return v * np.stack([np.ones(len(v)), np.ones(len(v)), k], 1), u, n, t
+    if sh == 'eggs':
+        return eggs(*d, s['grid'])
+    if sh == 'chili':
+        return chili_string(d[1], seed)
+    if sh == 'ivy':
+        return ivy(d[0], d[1], seed)
+    if sh == 'bunch':
+        return bunch(*d, seed)
+    if s['look'] == 'crust' and sh == 'loaf':
+        return tube(d[0], d[1], d[2], 2.7, 20, 4, d[1] * .62, wob=.014, seed=seed, knot=False)
     if sh == 'box':
         m = prism(d[0], d[1], d[2], .006, edge=.0025)
         if 'cap_xz' in s:
@@ -356,7 +522,7 @@ def stack(s, xa, xb, y, room, front=.255, whole=False):
     """Fills local x = xa..xb on shelf height y. Returns [(position, rotation)] in fridge space."""
     d, sh = s['dims'], s['shape']
     out = []
-    if sh in ('box', 'bottle', 'tub', 'can', 'wheel') or (sh == 'jar' and s['atlas'] != 'products'):
+    if sh in ('box', 'bottle', 'tub', 'can', 'wheel', 'pouch', 'eggs') or (sh == 'jar' and s['atlas'] != 'products'):
         return stand(s, xa, xb, y, room, front)
     if sh in ('roll', 'ball', 'loaf') and not whole and (xb - xa) / (2 * d[0]) > 11:
         # one long even pile looks machine-made: make two of different height
@@ -431,7 +597,7 @@ def stack(s, xa, xb, y, room, front=.255, whole=False):
 def stand(s, xa, xb, y, room, front):
     """Packs standing in straight lines, label to the shopper, the odd one missing at the front."""
     d, sh = s['dims'], s['shape']
-    hx, h, hz = d if sh == 'box' else (d[0], d[1], d[0])
+    hx, h, hz = d if sh in ('box', 'pouch', 'eggs') else (d[0], d[1], d[0])
     pitch = h * (.965 if sh == 'tub' else 1) + .0006
     high = max(1, min(s.get('high', 1), int((room - .004) / pitch)))
     if sh == 'wheel' and 'high' not in s:
@@ -452,6 +618,27 @@ def stand(s, xa, xb, y, room, front):
     return out
 
 
+def heap(s, xa, xb, y, za, zb, layers, yaw=3.1, tight=.96):
+    """A pile that gets smaller towards the top, as in a basket."""
+    v = s['mesh'][0]
+    w, h, dz = np.ptp(v, 0) * [tight, .74, tight]
+    out = []
+    for k in range(layers):
+        e = k * .42 * min(w, dz)
+        a, b, c, d = xa + e, xb - e, za + e, zb - e
+        nx, nz = int((b - a) / w), int((d - c) / dz)
+        if nx < 1 or nz < 1:
+            break
+        px, pz = (b - a) / nx, (d - c) / nz
+        for j in range(nz):
+            for i in range(nx):
+                if k == layers - 1 and RNG.random() < .25:
+                    continue
+                tip = .10 + .10 * k
+                out.append(((a + px * (i + .5) + jit(.006), y + h * .68 + k * h + jit(.003), c + pz * (j + .5) + jit(.006)), rot(yaw=jit(yaw), pitch=jit(tip), roll=jit(tip))))
+    return out
+
+
 def lay(s, xa, xb, y, za, zb, high=1, yaw=.10, gap=.008, tilt=0.0):
     """Covers a flat deck (counter or freezer) between za (back) and zb (front) with pieces lying down."""
     d, sh = s['dims'], s['shape']
@@ -459,7 +646,7 @@ def lay(s, xa, xb, y, za, zb, high=1, yaw=.10, gap=.008, tilt=0.0):
     if 'arc' in s:                                 # a wedge takes less room than the full wheel
         lo, hi = s['mesh'][0].min(0), s['mesh'][0].max(0)
         off, d = -(lo + hi) / 2 * [1, 0, 1], (hi - lo) / 2
-    hx, h, hz = (d[0], d[1] * 2, d[2]) if 'arc' in s else {'tray': lambda: d, 'box': lambda: d, 'cut': lambda: (d[0], d[1] * 1.82, d[2] / 2), 'vac': lambda: (d[0], d[1] * 2, d[2] / 2),
+    hx, h, hz = (d[0], d[1] * 2, d[2]) if 'arc' in s else {'tray': lambda: d, 'box': lambda: d, 'cut': lambda: (d[0], d[1] * 1.82, d[2] / 2), 'vac': lambda: (d[0], d[1] * 2, d[2] / 2), 'loaf': lambda: (d[0], d[1] * 2, d[2] / 2),
                  'sdf': lambda: (d[0], d[1] * 1.5, d[2])}.get(sh, lambda: (d[0], d[1], d[0]))()
     lift = {'cut': d[1] * .82, 'vac': d[1] * .95, 'sdf': .058}.get(sh, h / 2)
     wx, wz = 2 * hx + gap, 2 * hz + gap

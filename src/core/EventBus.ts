@@ -1,6 +1,6 @@
 import { CartItemDTO, PosOrderReceipt, ProductDTO } from '../integrations/posContract';
 
-export type GameMode = 'title' | 'shopping' | 'cart' | 'checkout' | 'receipt';
+export type GameMode = 'title' | 'arrive' | 'shopping' | 'cart' | 'checkout' | 'receipt';
 
 export interface DoorHoverInfo {
   label: string;

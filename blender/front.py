@@ -1,11 +1,11 @@
-"""The street side: steps, glass front with the automatic door, sign, awning and the opposite side of the street."""
+"""The front of the shop: pavement, steps, glass front with the automatic door, sign and awning. The street is in street.py."""
 import math
 import os
 
 import bpy
 
 from fixtures import FREEZERS, FZ_L
-from shoplib import MATS, Mesh, area, light, link, select, to_bl
+from shoplib import MATS, Mesh, light, link, select, to_bl
 
 ZF = 8.5                             # plane of the glass front
 GROUND = -.32
@@ -42,14 +42,13 @@ def build_front():
     d0, d1 = DOOR['x'] - w, DOOR['x'] + w             # door opening
     s0, s1 = d0 - w, d1 + w                           # with the fixed panes the leaves slide behind
 
-    # ---- pavement, road, steps
+    # ---- pavement, steps
     def ground(x0, x1, z0, z1, y, material, s=2.4):
         m.quad([(x0, y, z1), (x1, y, z1), (x1, y, z0), (x0, y, z0)], [(x0 / s, -z1 / s), (x1 / s, -z1 / s), (x1 / s, -z0 / s), (x0 / s, -z0 / s)], material)
 
     for i in range(4):
-        ground(-14 + 7 * i, -7 + 7 * i, ZF, 15.2, GROUND, 'pavement')
-    b((-14, GROUND - .12, 15.2), (14, GROUND, 15.38), 'granite', 'yxXz')
-    ground(-14, 14, 15.38, 27, GROUND - .12, 'asphalt', 5.5)
+        ground(-14 + 6.45 * i, -7.55 + 6.45 * i, ZF, 15.2, GROUND, 'pavement')
+    b((-12.4, GROUND - .12, 15.2), (8.4, GROUND, 15.38), 'granite', 'yxXz')
     b((P['x0'], GROUND, ZF), (P['x1'], 0, P['z1']), 'granite', 'yz')
     b((P['x0'], GROUND, P['z1']), (P['x1'], GROUND / 2, P['z1'] + P['step']), 'granite', 'yz')
 
@@ -85,9 +84,9 @@ def build_front():
     # ---- sign band, awning, the rest of the building
     b((4.17, GROUND, ZF - .1), (5.6, 3.06, ZF + .08), 'panel', 'yzY')
     b((-6.4, GROUND, ZF - .1), (-5.2, 3.06, ZF + .08), 'panel', 'yzY')
-    b((-6.4, 3.06, ZF - .08), (5.6, 4.16, ZF + .42), 'red', 'zY')
-    b((-6.42, 4.16, ZF - .08), (5.62, 4.20, ZF + .45), 'snow', 'zy')
-    b((-6.42, 3.02, ZF + .06), (5.62, 3.06, ZF + .45), 'steel', 'z')
+    b((-6.4, 3.06, ZF - .08), (5.6, 4.16, ZF + .42), 'red', 'Y')
+    b((-6.42, 4.16, ZF - .08), (5.62, 4.20, ZF + .45), 'steel', 'zy')
+    b((-6.42, 3.02, ZF + .06), (5.62, 3.06, ZF + .45), 'steel')
     for i in range(3):
         xa, xb = -6.4 + 4 * i, -2.4 + 4 * i
         ty, tz, ly, lz = 3.02, ZF + .44, 2.80, ZF + .98
@@ -96,17 +95,20 @@ def build_front():
         m.quad([(xb, ly - .004, lz), (xa, ly - .004, lz), (xa, ty - .004, tz), (xb, ty - .004, tz)], uv, 'awning')
         m.quad([(xa, ly - .10, lz), (xb, ly - .10, lz), (xb, ly, lz), (xa, ly, lz)], [(i, 0), (i + 1, 0), (i + 1, .06), (i, .06)], 'awning')
         m.quad([(xb, ly - .10, lz - .004), (xa, ly - .10, lz - .004), (xa, ly, lz - .004), (xb, ly, lz - .004)], [(i, 0), (i + 1, 0), (i + 1, .06), (i, .06)], 'awning')
-    for xa, xb in ((-14, -6.4), (5.6, 14)):           # neighbours
+    for xa, xb in ((-14, -6.4), (5.6, 9.2)):           # neighbours
         b((xa, GROUND, ZF + .02), (xb, 4.16, ZF + .06), 'panel', 'yzxXY')
-        for i in range(3):
-            xc = xa + (xb - xa) * (i + .5) / 3
+        k = round((xb - xa) / 2.5)
+        for i in range(k):
+            xc = xa + (xb - xa) * (i + .5) / k
             b((xc - .85, .5, ZF + .06), (xc + .85, 2.7, ZF + .09), 'black', 'z')
-            b((xc - .78, .57, ZF + .09), (xc + .78, 2.63, ZF + .095), 'dark', 'zxXyY')
-    b((-14, 4.16, ZF + .04), (14, 8.7, ZF + .10), 'black', 'yzxX')
-    for i in range(10):
-        xa = -14 + 2.8 * i
-        b((xa + .03, 4.24, ZF + .10), (xa + 2.77, 6.3, ZF + .14), 'dark', 'z')
-        b((xa + .03, 6.36, ZF + .10), (xa + 2.77, 8.6, ZF + .14), 'dark', 'z')
+            b((xc - .78, .57, ZF + .09), (xc + .78, 2.63, ZF + .095), 'mirror', 'zxXyY')
+    b((-14, 4.16, ZF + .04), (9.2, 8.7, ZF + .10), 'black', 'yzxX')
+    b((-14, 8.7, ZF - 2), (9.26, 9.0, ZF + .30), 'panel', 'z')
+    b((9.14, GROUND, -14), (9.2, 8.7, ZF + .10), 'panel', 'xyYz')
+    for i in range(8):
+        xa = -14 + 2.9 * i
+        b((xa + .03, 4.24, ZF + .10), (xa + 2.87, 6.3, ZF + .14), 'mirror', 'z')
+        b((xa + .03, 6.36, ZF + .10), (xa + 2.87, 8.6, ZF + .14), 'mirror', 'z')
     b((2.50, 0, 8.72), (2.86, .52, 9.02), 'dark', 'yY')          # bin with the yellow lid, as in the photo
     b((2.47, .52, 8.69), (2.89, .60, 9.05), 'yellow')
     out = m.build('pack', margin=.004)
@@ -141,23 +143,13 @@ def build_front():
     pane2.quad(q, UV, 'white')
     pane2.quad([(x, y, -.003) for x, y, _ in q[::-1]], UV, 'white')
 
-    back = Mesh('backdrop')
-    R, k = 19.0, 28
-    for i in range(k):
-        p = [(math.cos(math.pi * j / k) * R * 1.05, math.sin(math.pi * j / k) * R + 8.0) for j in (i, i + 1)]
-        back.quad([(p[0][0], GROUND - .15, p[0][1]), (p[1][0], GROUND - .15, p[1][1]), (p[1][0], 13, p[1][1]), (p[0][0], 13, p[0][1])],
-                  [(i / k * 2, 0), ((i + 1) / k * 2, 0), ((i + 1) / k * 2, 1), (i / k * 2, 1)], 'backdrop')
-
-    parts = dict(outside=out, rails=rails, front_glass=glass.build(), auto_frame=leaf.build(), auto_glass=pane2.build(), backdrop=back.build())
-    for key in ('front_glass', 'auto_frame', 'auto_glass', 'backdrop'):
+    parts = dict(outside=out, rails=rails, front_glass=glass.build(), auto_frame=leaf.build(), auto_glass=pane2.build())
+    for key in ('front_glass', 'auto_frame', 'auto_glass'):
         parts[key].hide_render = True
 
-    # ---- evening light: lamps on the sign and under the awning, street lamps
-    area((-.4, 4.25, ZF + 1.5), (9, .2), 60, (1, .95, .88), aim=(0, -.35, -1))
+    # ---- lamps under the awning
     for x in (-4.2, -1.2, .85, 2.9):
-        light('SPOT', (x, 2.74, ZF + .85), 95, (1, .90, .76), (0, -1, .12), spot_size=math.radians(110), spot_blend=.9, shadow_soft_size=.08)
-    for x in (-8.5, .5, 9.5):
-        light('POINT', (x, 5.6, 15.6), 1100, (1, .78, .52), shadow_soft_size=.15)
+        light('SPOT', (x, 2.74, ZF + .85), 60, (1, .92, .80), (0, -1, .12), spot_size=math.radians(110), spot_blend=.9, shadow_soft_size=.08)
     return parts
 
 
@@ -165,7 +157,7 @@ def build_letters(wall_r, wall_l):
     """The shop sign, and the names of the departments on the oak above the fridges."""
     y, r, le = 2.76, math.pi / -2, math.pi / 2
     parts = [text("OKA GO'SHT", .86, (-.4, 3.60, ZF + .455), .07, bevel=.004),
-             text('KOLBASA VA QAZI', .20, (wall_r - .012, y, -2.8), .022, r),
+             text('KOLBASA VA QAZI', .20, (wall_r - .012, y, -3.36), .022, r),
              text('SUT MAHSULOTLARI', .20, (wall_r - .012, y, 4.1), .022, r),
              text('SIRLAR', .20, (wall_l + .012, y, -.62), .022, le),
              text("XOM GO'SHT", .20, (wall_l + .012, y, -5.62), .022, le)]

@@ -50,7 +50,7 @@ const Pendants: React.FC = () => {
   const place = (m: THREE.InstancedMesh | null) => {
     if (!m) return;
     const mat = new THREE.Matrix4();
-    spots.forEach((z, i) => m.setMatrixAt(i, mat.makeTranslation(-3.55, 2.28, z)));
+    spots.forEach(([x, z], i) => m.setMatrixAt(i, mat.makeTranslation(x, 2.28, z)));
     m.instanceMatrix.needsUpdate = true;
     m.computeBoundingSphere();
   };
@@ -85,7 +85,7 @@ export const Room: React.FC = React.memo(() => {
           material={p.material === 'led' ? mats.led : mats.unbaked(p.material)}
         />
       ))}
-      {(['fridge', 'fridges', 'counters'] as const).map((name) =>
+      {(['fridge', 'fridges', 'counters', 'dry', 'bakery'] as const).map((name) =>
         room
           .get(name)!
           .map((p) => <mesh key={name + p.material} geometry={p.geometry} material={mats.baked(p.material, name)} />)

@@ -67,6 +67,8 @@ page.on('response', (r) => r.status() >= 400 && errors.push(`${r.status()} ${r.u
 page.on('pageerror', (e) => errors.push(String(e)));
 await page.addInitScript(COUNTER);
 await page.goto(`${url}/?test`);
+const turn = page.locator('#rotate-skip-btn');
+if (await turn.count()) await turn.click();
 await page.click('#start-btn');
 await page.waitForFunction(() => window.__shopTest, null, { timeout: 60000 });
 await page.waitForTimeout(2500);

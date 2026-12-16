@@ -13,7 +13,7 @@ export const CozyArchitecture: React.FC = () => {
     () =>
       getCozySignTexture(
         "OKA GO'SHT",
-        "HALOL GO'SHT • KOLBASA • QAZI • SIRLAR",
+        "GO'SHT • KOLBASA • QAZI • SIRLAR",
         '#b8292f',
         '#fde68a'
       ),
@@ -30,11 +30,11 @@ export const CozyArchitecture: React.FC = () => {
       {/* Cozy Red Round Wall Clock above front-right fridge */}
       <group position={[4.14, 2.6, 7.55]} rotation={[0, -Math.PI / 2, 0]}>
         <mesh>
-          <torusGeometry args={[0.2, 0.028, 10, 24]} />
+          <torusGeometry args={[0.2, 0.028, 18, 64]} />
           <meshStandardMaterial color="#b8292f" roughness={0.38} />
         </mesh>
         <mesh position={[0, 0, 0.005]}>
-          <circleGeometry args={[0.19, 24]} />
+          <circleGeometry args={[0.19, 64]} />
           <meshStandardMaterial color="#fffdf9" roughness={0.45} />
         </mesh>
         <mesh position={[-0.02, 0.03, 0.015]} rotation={[0, 0, 0.7]}>
