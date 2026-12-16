@@ -30,7 +30,7 @@ export const MiniCart: React.FC<{ items: CartItemDTO[]; total: number; onOpen: (
     >
       {shown.map((i) => (
         <span className="mini-row" key={i.productId}>
-          <ProductThumb model={i.visual.model} size={lines === 3 ? 26 : 38} />
+          <ProductThumb model={i.visual.model} imageUrl={i.visual.imageUrl} size={lines === 3 ? 26 : 38} />
           <span className="mini-name">
             {i.name}
             <span className="mini-count">{formatQty(i.quantity, i.unit)}</span>

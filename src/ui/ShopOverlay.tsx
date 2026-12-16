@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { GameMode } from '../core/EventBus';
+import { defaultProductNote } from '../core/catalogPhotos';
+import { toggleFavorite, useFavorites } from '../core/favorites';
 import { getProductPromo } from '../core/promos';
 import type { ShopStatus } from '../core/workHours';
 import type { ItemPlacement } from '../r3f/StoreLayoutData';
@@ -71,7 +73,9 @@ interface ShopOverlayProps {
   onCloseCart: () => void;
   onIncrementItem: (productId: string) => void;
   onDecrementItem: (productId: string) => void;
+  onSetItemQty?: (productId: string, qty: number) => void;
   onPickHovered: () => void;
+  onPickWithQty?: (item: ItemPlacement, qty: number) => void;
   onGuideToCheckout: () => void;
   onEnterCheckout: () => void;
   onReturnToShopping: () => void;
@@ -133,7 +137,9 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
   onCloseCart,
   onIncrementItem,
   onDecrementItem,
+  onSetItemQty,
   onPickHovered,
+  onPickWithQty,
   onGuideToCheckout,
   onEnterCheckout,
   onReturnToShopping,
@@ -164,6 +170,7 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
   const [selectedPay, setSelectedPay] = useState<PaymentMethod>('card');
   const [paying, setPaying] = useState(false);
   const [showJson, setShowJson] = useState(false);
+  const favorites = useFavorites();
 
   // Multi-touch mobile driving pedals state (left/right steering + gas/brake simultaneously!)
   const pedalRef = useRef({ left: false, right: false, gas: false, brake: false });
@@ -428,23 +435,45 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
                 ) : item ? (
                   (() => {
                     const promo = getProductPromo(item.product);
+                    const fav = favorites.has(item.product.id);
+                    const isKg = item.product.unit === 'kg';
                     return (
                       <>
-                        <ProductThumb model={item.product.visual.model} size={64} />
+                        <ProductThumb model={item.product.visual.model} imageUrl={item.product.visual.imageUrl} size={64} />
                         <div className="hover-text">
                           <div className="hover-name">
                             {item.product.name}{' '}
                             {promo && <span className="promo-tag">AKSIYA {promo.badge}</span>}
                           </div>
+                          <div className="hover-cat">{defaultProductNote(item.product)}</div>
                           <div className="hover-price tabular">
                             {promo && <s className="promo-old-price">{formatUzs(promo.originalPrice)}</s>}{' '}
                             {formatUzs(item.product.price)}{' '}
-                            <small>
-                              / {item.product.unit}
-                              {item.product.unit === 'kg' ? ', 0,5 kg dan' : ''}
-                            </small>
+                            <small>/ {item.product.unit}</small>
                           </div>
+                          {isKg && onPickWithQty && (
+                            <div className="hover-weight-row">
+                              {[0.5, 1, 1.5].map((w) => (
+                                <button
+                                  key={w}
+                                  type="button"
+                                  className="hover-weight-btn"
+                                  onClick={stop(() => onPickWithQty(item, w))}
+                                >
+                                  +{w} kg
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
+                        <button
+                          type="button"
+                          className={`fav-icon-btn${fav ? ' is-fav' : ''}`}
+                          aria-label={fav ? "Sevimlilardan olish" : "Sevimlilarga qo'shish"}
+                          onClick={stop(() => toggleFavorite(item.product.id))}
+                        >
+                          {fav ? '♥' : '♡'}
+                        </button>
                         <button type="button" className="hover-cta-btn" id="hover-add-btn" onClick={stop(onPickHovered)}>
                           Savatga <Key>E</Key>
                         </button>
@@ -742,13 +771,27 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
               ) : (
                 cartItems.map((i) => (
                   <div className="cart-row" key={i.productId}>
-                    <ProductThumb model={i.visual.model} size={60} />
+                    <ProductThumb model={i.visual.model} imageUrl={i.visual.imageUrl} size={60} />
                     <div className="cart-row-info">
                       <div className="cart-row-name">{i.name}</div>
                       <div className="cart-row-sub tabular">
                         {formatUzs(i.unitPrice)} / {i.unit}
                       </div>
                       <div className="cart-row-sum tabular">{formatUzs(i.lineTotal)}</div>
+                      {i.unit === 'kg' && onSetItemQty && (
+                        <div className="cart-weight-chips">
+                          {[0.5, 1, 1.5, 2].map((w) => (
+                            <button
+                              key={w}
+                              type="button"
+                              className={`cart-w-chip${Math.abs(i.quantity - w) < 0.01 ? ' is-on' : ''}`}
+                              onClick={() => onSetItemQty(i.productId, w)}
+                            >
+                              {w} kg
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div className="qty-controls">
                       <button type="button" className="qty-btn" aria-label="Kamaytirish" onClick={() => onDecrementItem(i.productId)}>

@@ -20,9 +20,12 @@ import { clientIp, createOnline } from './online.mjs';
 
 const DIR = path.resolve(process.env.SHOP_DATA ?? 'data/products');
 const LIST = path.join(DIR, 'products.json');
+const PHOTO_MAP = path.join(DIR, 'catalog-photos.json');
+const PHOTO_DIR = path.join(DIR, 'catalog');
 const MAX_BODY = 3 * 1024 * 1024;
 /** Places on the stand "Yangi mahsulotlar", see src/custom/stand.ts */
 const MAX_PRODUCTS = 18;
+const SAFE_PROD_ID = /^[a-zA-Z0-9_-]{2,48}$/;
 const SHAPES = ['box', 'round', 'free'];
 const CATEGORIES = ['kolbasa', 'sirlar', 'xolodilnik', 'morozilnik', 'polka', 'non', 'gosht'];
 
@@ -57,6 +60,47 @@ async function writeList(list) {
   const part = `${LIST}.${randomBytes(4).toString('hex')}`;
   await fs.writeFile(part, JSON.stringify(list, null, 1));
   await fs.rename(part, LIST); // never half a file
+}
+
+async function readPhotoMap() {
+  try {
+    const raw = JSON.parse(await fs.readFile(PHOTO_MAP, 'utf8'));
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch (err) {
+    if (err.code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
+async function writePhotoMap(map) {
+  await fs.mkdir(DIR, { recursive: true });
+  const part = `${PHOTO_MAP}.${randomBytes(4).toString('hex')}`;
+  await fs.writeFile(part, JSON.stringify(map, null, 1));
+  await fs.rename(part, PHOTO_MAP);
+}
+
+function readCatalogPhoto(text) {
+  let m;
+  try {
+    m = JSON.parse(text);
+  } catch {
+    throw bad("Noto'g'ri so'rov");
+  }
+  if (!m || typeof m !== 'object' || Array.isArray(m)) throw bad("Noto'g'ri so'rov");
+  const productId = typeof m.productId === 'string' ? m.productId.trim() : '';
+  if (!SAFE_PROD_ID.test(productId)) throw bad("Mahsulot ID noto'g'ri");
+  const note = typeof m.note === 'string'
+    ? m.note.replace(/[\r\n\t\0<>`]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+    : '';
+  let image = null;
+  if (typeof m.image === 'string' && m.image.length > 0) {
+    const picture = /^data:image\/webp;base64,([A-Za-z0-9+/=]+)$/.exec(m.image);
+    image = picture && Buffer.from(picture[1], 'base64');
+    if (!image || image.length < 16 || image.toString('latin1', 0, 4) !== 'RIFF' || image.toString('latin1', 8, 12) !== 'WEBP') {
+      throw bad('Rasm yaroqsiz (WEBP kerak)');
+    }
+  }
+  return { productId, note, image };
 }
 
 function readBody(req) {
@@ -180,9 +224,28 @@ export function createApi() {
       return res.end(file);
     }
 
+    // Public catalog real-photo metadata & WebP image serving
+    const catPhotoFile = /^\/api\/catalog-photos\/([a-zA-Z0-9_-]{2,48})\.webp$/.exec(url);
+    if (req.method === 'GET' && url === '/api/catalog-photos') return json(res, 200, await readPhotoMap());
+    if (req.method === 'GET' && catPhotoFile) {
+      const file = await fs.readFile(path.join(PHOTO_DIR, `${catPhotoFile[1]}.webp`)).catch(() => null);
+      if (!file) return json(res, 404, { error: "Rasm yo'q" });
+      res.writeHead(200, {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'public, max-age=86400',
+        'X-Content-Type-Options': 'nosniff'
+      });
+      return res.end(file);
+    }
+
     const remove = /^\/api\/admin\/products\/([a-f0-9]{12})$/.exec(url);
     const add = req.method === 'POST' && url === '/api/admin/products';
-    if (!add && !(req.method === 'DELETE' && remove)) return json(res, 404, { error: 'Topilmadi' });
+    const saveCatPhoto = req.method === 'POST' && url === '/api/admin/catalog-photos';
+    const delCatPhoto = /^\/api\/admin\/catalog-photos\/([a-zA-Z0-9_-]{2,48})$/.exec(url);
+    const isDelCatPhoto = req.method === 'DELETE' && Boolean(delCatPhoto);
+    if (!add && !(req.method === 'DELETE' && remove) && !saveCatPhoto && !isDelCatPhoto) {
+      return json(res, 404, { error: 'Topilmadi' });
+    }
 
     // Check brute-force lockout before validating ADMIN_KEY
     const now = Date.now();
@@ -205,6 +268,42 @@ export function createApi() {
 
     // Clear failure record on successful admin auth
     adminFails.delete(ip);
+
+    if (saveCatPhoto) {
+      const input = readCatalogPhoto(await readBody(req));
+      const work = queue.then(async () => {
+        const map = await readPhotoMap();
+        const prev = map[input.productId] || {};
+        let imageUrl = prev.image || '';
+        if (input.image) {
+          await fs.mkdir(PHOTO_DIR, { recursive: true });
+          await fs.writeFile(path.join(PHOTO_DIR, `${input.productId}.webp`), input.image);
+          imageUrl = `./api/catalog-photos/${input.productId}.webp?v=${Date.now()}`;
+        }
+        if (!imageUrl && !input.note) {
+          delete map[input.productId];
+        } else {
+          map[input.productId] = { image: imageUrl, note: input.note };
+        }
+        await writePhotoMap(map);
+        return { productId: input.productId, entry: map[input.productId] ?? null };
+      });
+      queue = work.catch(() => {});
+      return json(res, 200, await work);
+    }
+
+    if (isDelCatPhoto) {
+      const pid = delCatPhoto[1];
+      const work = queue.then(async () => {
+        const map = await readPhotoMap();
+        delete map[pid];
+        await writePhotoMap(map);
+        await fs.rm(path.join(PHOTO_DIR, `${pid}.webp`), { force: true });
+        return { ok: true };
+      });
+      queue = work.catch(() => {});
+      return json(res, 200, await work);
+    }
 
     const input = add ? readProduct(await readBody(req)) : null;
     const work = queue.then(async () => {

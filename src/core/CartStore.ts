@@ -7,20 +7,27 @@ export class CartStore {
   constructor(private readonly bus: EventBus) {}
 
   addProduct(product: ProductDTO): boolean {
+    return this.addProductQty(product, stepOf(product.unit));
+  }
+
+  /** Add a specific weight (e.g. 0.25 / 0.5 / 1 / 1.5 kg) or piece count in one tap */
+  addProductQty(product: ProductDTO, rawQty: number): boolean {
+    const qty = Math.round(rawQty * 100) / 100;
+    if (!(qty > 0)) return false;
     const existing = this.items.get(product.id);
-    const step = stepOf(product.unit);
     if (existing) {
-      if (existing.quantity + step > product.stock) {
+      const next = Math.round((existing.quantity + qty) * 100) / 100;
+      if (next > product.stock) {
         this.bus.emit('toast:show', {
           message: `"${product.name}" omborda qolmadi`,
           accent: 'warn'
         });
         return false;
       }
-      existing.quantity += step;
-      existing.lineTotal = existing.quantity * existing.unitPrice;
+      existing.quantity = next;
+      existing.lineTotal = Math.round(existing.quantity * existing.unitPrice);
     } else {
-      if (product.stock < step) {
+      if (product.stock < qty) {
         this.bus.emit('toast:show', {
           message: `"${product.name}" omborda qolmadi`,
           accent: 'warn'
@@ -34,8 +41,8 @@ export class CartStore {
         barcode: product.barcode,
         name: product.name,
         unitPrice: product.price,
-        quantity: step,
-        lineTotal: step * product.price,
+        quantity: qty,
+        lineTotal: Math.round(qty * product.price),
         unit: product.unit,
         visual: product.visual
       });
@@ -46,14 +53,38 @@ export class CartStore {
     return true;
   }
 
+  /** Set exact quantity/weight directly (e.g. from quick weight chips in Cart) */
+  setProductQty(productId: string, rawQty: number, maxStock?: number): void {
+    const existing = this.items.get(productId);
+    if (!existing) return;
+    const qty = Math.round(rawQty * 100) / 100;
+    if (qty <= 0) {
+      this.items.delete(productId);
+      this.bus.emit('cart:item-removed', { productId });
+      this.emitUpdated();
+      return;
+    }
+    if (maxStock !== undefined && qty > maxStock) {
+      this.bus.emit('toast:show', {
+        message: `"${existing.name}" omborda qolmadi`,
+        accent: 'warn'
+      });
+      return;
+    }
+    existing.quantity = qty;
+    existing.lineTotal = Math.round(existing.quantity * existing.unitPrice);
+    this.emitUpdated();
+  }
+
   decrementProduct(productId: string): void {
     const existing = this.items.get(productId);
     if (!existing) return;
-    existing.quantity -= stepOf(existing.unit);
-    if (existing.quantity <= 0) {
+    const next = Math.round((existing.quantity - stepOf(existing.unit)) * 100) / 100;
+    if (next <= 0) {
       this.items.delete(productId);
     } else {
-      existing.lineTotal = existing.quantity * existing.unitPrice;
+      existing.quantity = next;
+      existing.lineTotal = Math.round(existing.quantity * existing.unitPrice);
     }
     this.bus.emit('cart:item-removed', { productId });
     this.emitUpdated();

@@ -3,11 +3,11 @@ import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { SoundManager } from './audio/SoundManager';
 import { CartStore } from './core/CartStore';
+import { applyCatalogPhotos, loadCatalogPhotos } from './core/catalogPhotos';
 import { loadCustomProducts } from './custom/customProducts';
 import { shopStatus } from './core/workHours';
 import { EventBus, GameMode } from './core/EventBus';
 import { OnlineClient } from './online/OnlineClient';
-import { EXTRAS } from './core/extras';
 import { nextTimeMode } from './core/settings';
 import type { CarModel } from './world/traffic';
 import { MockPosProvider } from './integrations/mockPosProvider';
@@ -39,11 +39,10 @@ import { RotatePhone } from './ui/RotatePhone';
 import { SettingsPanel, TIME_MODE_NAMES } from './ui/SettingsPanel';
 import { CompassHandle, ScanProgressState, ShopOverlay } from './ui/ShopOverlay';
 
-/** Not in the automated tests (unless ?kirish asks for it) and not for people who asked their computer for less movement */
+/** Only play the car arrival cutscene if explicitly requested with ?kirish — real shoppers enter straight into the store! */
 function arrivalWanted(): boolean {
   const q = new URLSearchParams(window.location.search);
-  if (q.has('kirish')) return true;
-  return EXTRAS.arrival && !q.has('test') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return q.has('kirish');
 }
 
 export const App: React.FC = () => {
@@ -132,13 +131,14 @@ export const App: React.FC = () => {
     }, 2200);
   }, []);
 
-  // Load real OKA GO'SHT catalog from PosProvider
+  // Load real OKA GO'SHT catalog + admin-uploaded real photos from PosProvider & /api/catalog-photos
   useEffect(() => {
     let cancelled = false;
     setCatalogError(false);
-    Promise.all([posProvider.getCatalog(), loadShopAssets(isTouchDefault), loadCustomProducts()])
-      .then(([cat, shop, custom]) => {
+    Promise.all([posProvider.getCatalog(), loadShopAssets(isTouchDefault), loadCustomProducts(), loadCatalogPhotos()])
+      .then(([rawCat, shop, custom, photos]) => {
         if (cancelled) return;
+        const cat = applyCatalogPhotos(rawCat, photos);
         const m = new Map<string, ProductDTO>();
         for (const p of [...cat, ...custom.map((c) => c.product)]) m.set(p.id, p);
         setCatalogMap(m);
@@ -254,6 +254,38 @@ export const App: React.FC = () => {
       pushToast(`${door.label} ${opened ? 'ochildi' : 'yopildi'}`, 'info');
     },
     [pushToast, sound]
+  );
+
+  const handleQuickAddQty = useCallback(
+    (item: ItemPlacement, qty: number) => {
+      if (!cart.addProductQty(item.product, qty)) return;
+      sound.playBasketDrop();
+      setTrolleyItems((prev) => {
+        if (prev.length >= CART_SLOT_COUNT) return prev;
+        const used = new Set(prev.map((e) => e.slotIndex));
+        let slot = 0;
+        while (used.has(slot) && slot < CART_SLOT_COUNT) slot++;
+        return [
+          ...prev,
+          {
+            id: trolleyCounter.current++,
+            product: item.product,
+            slotIndex: slot,
+            rotY: Math.random() * Math.PI * 2
+          }
+        ];
+      });
+      pushToast(`+ ${item.product.name} (${formatQty(qty, item.product.unit)})`, 'success');
+    },
+    [cart, pushToast, sound]
+  );
+
+  const handleSetItemQty = useCallback(
+    (productId: string, qty: number) => {
+      const prod = catalogMap.get(productId);
+      cart.setProductQty(productId, qty, prod?.stock);
+    },
+    [cart, catalogMap]
   );
 
   const handleIncrementItem = useCallback(
@@ -765,6 +797,7 @@ export const App: React.FC = () => {
                   bridgeRef.current?.guideToItem(item);
                   pushToast(`🎯 Yo'l ko'rsatilmoqda: ${item.product.name}`, 'info');
                 }}
+                onQuickAdd={handleQuickAddQty}
               />
               <QuickChat
                 online={online}
@@ -812,7 +845,9 @@ export const App: React.FC = () => {
         onCloseCart={() => setMode('shopping')}
         onIncrementItem={handleIncrementItem}
         onDecrementItem={handleDecrementItem}
+        onSetItemQty={handleSetItemQty}
         onPickHovered={() => bridgeRef.current?.pickHovered()}
+        onPickWithQty={handleQuickAddQty}
         onGuideToCheckout={() => {
           setMode('shopping');
           bridgeRef.current?.guideToCheckout();

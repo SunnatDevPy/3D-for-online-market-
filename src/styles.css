@@ -3617,7 +3617,8 @@ button:focus-visible {
 
 .search-modal-card {
   width: min(560px, calc(100vw - 24px));
-  max-height: min(640px, calc(100vh - 36px));
+  height: min(640px, calc(100vh - 36px));
+  max-height: calc(100vh - 36px);
   display: flex;
   flex-direction: column;
   border-radius: 18px;
@@ -3627,7 +3628,12 @@ button:focus-visible {
   overflow: hidden;
 }
 
+.search-modal-card > .full-map-head {
+  flex-shrink: 0;
+}
+
 .search-input-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3666,6 +3672,7 @@ button:focus-visible {
 }
 
 .search-filter-row {
+  flex-shrink: 0;
   display: flex;
   gap: 6px;
   padding: 0 14px 10px;
@@ -3708,12 +3715,14 @@ button:focus-visible {
 }
 
 .search-results {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 0 14px 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .search-empty {
@@ -4002,5 +4011,229 @@ button:focus-visible {
   .chat-feed-line {
     font-size: 10.5px !important;
     padding: 3px 7px !important;
+  }
+}
+
+/* ==================== Real Photos, Weight Picker, Favorites & Quick Catalog Add ==================== */
+.thumb.is-photo {
+  overflow: hidden;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.thumb.is-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.search-pill.is-fav {
+  border-color: #fbcfe8;
+  background: #fdf2f8;
+  color: #be185d;
+}
+
+.search-pill.is-fav.is-active {
+  border-color: #db2777;
+  background: #db2777;
+  color: #fff;
+}
+
+.search-result-card {
+  flex-shrink: 0;
+  border: 1px solid #e5e7eb;
+  border-radius: 13px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.search-result-card.has-promo {
+  border-color: #fde68a;
+  background: #fffdf5;
+}
+
+.search-result-card .search-result-row {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: default;
+  padding: 9px 10px;
+}
+
+.search-result-card .search-result-row:hover {
+  background: transparent;
+}
+
+.search-note-line {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-price-line {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.search-price-line strong {
+  font-size: 13.5px;
+  color: var(--oka-red);
+}
+
+.search-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.fav-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #fff;
+  color: #94a3b8;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.fav-icon-btn.is-fav {
+  border-color: #fbcfe8;
+  background: #fdf2f8;
+  color: #e11d48;
+}
+
+.search-add-btn {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--oka-red);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.search-add-btn:hover {
+  filter: brightness(1.06);
+}
+
+.weight-picker-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px 9px;
+  border-top: 1px dashed #e2e8f0;
+  background: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.weight-chip {
+  padding: 5px 10px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.weight-chip:hover {
+  border-color: var(--oka-red);
+  background: #fef2f2;
+  color: var(--oka-red);
+}
+
+/* Quick weight chips on Hover Card & Cart Drawer */
+.hover-weight-row,
+.cart-weight-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.hover-weight-btn,
+.cart-w-chip {
+  padding: 3px 7px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #f8fafc;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.hover-weight-btn:hover,
+.cart-w-chip:hover {
+  border-color: var(--oka-red);
+  color: var(--oka-red);
+}
+
+.cart-w-chip.is-on {
+  border-color: var(--oka-red);
+  background: var(--oka-red);
+  color: #fff;
+}
+
+@media (max-width: 680px) {
+  /* Portrait phone: guarantee zero horizontal overflow even when Kassa distance pill appears */
+  .hud-left-cluster,
+  .hud-right-cluster {
+    gap: 3px !important;
+  }
+
+  .hud-chip {
+    padding: 0 6px !important;
+    font-size: 11px !important;
+  }
+
+  .tool-btn {
+    width: 28px !important;
+  }
+
+  .cart-btn {
+    padding: 0 7px !important;
+    gap: 4px !important;
+  }
+
+  .search-result-card .search-result-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .search-row-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .hover-weight-row {
+    gap: 3px;
+  }
+
+  .hover-weight-btn {
+    padding: 2px 6px;
+    font-size: 10.5px;
   }
 }

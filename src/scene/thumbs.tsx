@@ -107,14 +107,19 @@ export const ThumbStudio: React.FC = () => {
   return null;
 };
 
-/** Picture of a product; an empty tile until it has been taken (a frame or two). */
-export const ProductThumb: React.FC<{ model: string | undefined; size: number }> = ({ model, size }) => {
-  const src = useSyncExternalStore(subscribe, () => (model ? done.get(model) : undefined));
+/** Picture of a product: prefers real uploaded photo when available, otherwise 3D-studio thumbnail. */
+export const ProductThumb: React.FC<{ model: string | undefined; imageUrl?: string; size: number }> = ({
+  model,
+  imageUrl,
+  size
+}) => {
+  const rendered = useSyncExternalStore(subscribe, () => (model ? done.get(model) : undefined));
   useEffect(() => {
-    if (model && !done.has(model) && !queue.includes(model)) queue.push(model);
-  }, [model]);
+    if (!imageUrl && model && !done.has(model) && !queue.includes(model)) queue.push(model);
+  }, [model, imageUrl]);
+  const src = imageUrl || rendered;
   return (
-    <span className="thumb" style={{ width: size, height: size }}>
+    <span className={`thumb${imageUrl ? ' is-photo' : ''}`} style={{ width: size, height: size }}>
       {src && <img src={src} width={size} height={size} alt="" draggable={false} />}
     </span>
   );

@@ -22,7 +22,147 @@ header {
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
+  margin-bottom: 16px;
+}
+
+.admin-tabs {
+  display: flex;
+  gap: 8px;
   margin-bottom: 20px;
+}
+
+.admin-tabs button {
+  padding: 10px 16px;
+  border: 2px solid #d3cec3;
+  border-radius: 11px;
+  background: #fff;
+  color: #1f242d;
+  font: 700 14.5px/1 inherit;
+  cursor: pointer;
+}
+
+.admin-tabs button.is-on {
+  border-color: #a3191f;
+  background: #a3191f;
+  color: #fff;
+}
+
+.cat-search {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border: 1.5px solid #cfc9be;
+  border-radius: 12px;
+  background: #fff;
+  font: 500 15px/1 inherit;
+  margin-bottom: 16px;
+}
+
+.cat-editor {
+  padding: 18px;
+  border-radius: 14px;
+  background: #fff;
+  border: 2px solid #a3191f;
+  margin-bottom: 20px;
+}
+
+.cat-editor-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.cat-editor-top b {
+  display: block;
+  font-size: 18px;
+}
+
+.cat-editor-top span {
+  color: #565d6b;
+  font-size: 14px;
+}
+
+.cat-editor-grid {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 640px) {
+  .cat-editor-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cat-drop {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 180px;
+  border: 2px dashed #a09a8e;
+  border-radius: 12px;
+  background: #f9f8f5;
+  text-align: center;
+  padding: 10px;
+  cursor: pointer;
+  overflow: hidden;
+  font-size: 13px;
+  color: #565d6b;
+}
+
+.cat-drop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.cat-drop input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.cat-editor-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.cat-del {
+  padding: 0 16px;
+  border: 1.5px solid #dc2626;
+  border-radius: 10px;
+  background: #fff;
+  color: #dc2626;
+  font: 700 14px/1 inherit;
+  cursor: pointer;
+}
+
+.thumb-empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  font-size: 10px;
+  color: #9ca3af;
+  text-align: center;
+}
+
+.cat-note-preview {
+  display: block;
+  color: #166534;
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.cat-list li.is-selected {
+  outline: 2px solid #a3191f;
 }
 
 h1 {

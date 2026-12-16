@@ -2,8 +2,35 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CATEGORY_LABELS, type CustomRecord, packPicture } from '../custom/customProducts';
 import { type Cutout, cutOut, readPicture } from '../custom/cutout';
 import { type CustomShape, guessShape } from '../custom/shapes';
-import { formatUzs, type ProductCategory } from '../integrations/posContract';
+import type { CatalogPhotoMap } from '../core/catalogPhotos';
+import { MockPosProvider } from '../integrations/mockPosProvider';
+import { formatUzs, type ProductCategory, type ProductDTO } from '../integrations/posContract';
 import { Preview3D } from './Preview3D';
+
+/** Resize any phone JPG/PNG/WEBP to a crisp max 640px WebP data URL right in the browser. */
+async function packCatalogPhoto(file: Blob): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = url;
+    });
+    const max = 640;
+    const scale = Math.min(1, max / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d')!;
+    g.drawImage(img, 0, 0, w, h);
+    return c.toDataURL('image/webp', 0.86);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 const SHAPES: Array<[CustomShape, string, string]> = [
   ['box', 'Quti', "karobka, pachka"],
@@ -29,6 +56,15 @@ const CutView: React.FC<{ cut: Cutout }> = ({ cut }) => {
 };
 
 export const Admin: React.FC = () => {
+  const [tab, setTab] = useState<'catalog' | 'custom'>('catalog');
+  const [catalog, setCatalog] = useState<ProductDTO[]>([]);
+  const [photoMap, setPhotoMap] = useState<CatalogPhotoMap>({});
+  const [catQuery, setCatQuery] = useState('');
+  const [selectedProd, setSelectedProd] = useState<ProductDTO | null>(null);
+  const [catPhotoData, setCatPhotoData] = useState<string>('');
+  const [catNote, setCatNote] = useState<string>('');
+  const [catBusy, setCatBusy] = useState(false);
+
   const [photo, setPhoto] = useState<ImageData | null>(null);
   const [tolerance, setTolerance] = useState(34);
   const [cut, setCut] = useState<Cutout | null>(null);
@@ -60,9 +96,75 @@ export const Admin: React.FC = () => {
   );
 
   const refresh = useCallback(async () => setList((await call('./api/products')) as CustomRecord[]), [call]);
+  const refreshPhotos = useCallback(async () => {
+    const map = (await call('./api/catalog-photos')) as CatalogPhotoMap;
+    setPhotoMap(map || {});
+  }, [call]);
+
   useEffect(() => {
+    const provider = new MockPosProvider();
+    provider.getCatalog().then(setCatalog).catch(() => {});
     refresh().catch((e: Error) => setMessage({ text: e.message, bad: true }));
-  }, [refresh]);
+    refreshPhotos().catch(() => {});
+  }, [refresh, refreshPhotos]);
+
+  const filteredCatalog = useMemo(() => {
+    const q = catQuery.trim().toLowerCase();
+    return catalog.filter((p) => {
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.categoryLabel.toLowerCase().includes(q) ||
+        (p.plu && p.plu.toLowerCase().includes(q))
+      );
+    });
+  }, [catalog, catQuery]);
+
+  const pickCatalogProd = (p: ProductDTO) => {
+    setSelectedProd(p);
+    setCatPhotoData('');
+    setCatNote(photoMap[p.id]?.note ?? '');
+    setMessage(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const saveCatalogPhoto = async () => {
+    if (!selectedProd) return;
+    setCatBusy(true);
+    setMessage(null);
+    try {
+      await call('./api/admin/catalog-photos', {
+        method: 'POST',
+        body: JSON.stringify({
+          productId: selectedProd.id,
+          image: catPhotoData || '',
+          note: catNote.trim()
+        })
+      });
+      await refreshPhotos();
+      setCatPhotoData('');
+      setMessage({ text: `"${selectedProd.name}" rasmi va ma'lumoti saqlandi!`, bad: false });
+    } catch (e) {
+      setMessage({ text: (e as Error).message, bad: true });
+    } finally {
+      setCatBusy(false);
+    }
+  };
+
+  const removeCatalogPhoto = async (p: ProductDTO) => {
+    if (!window.confirm(`"${p.name}" rasmini o'chirasizmi?`)) return;
+    try {
+      await call(`./api/admin/catalog-photos/${p.id}`, { method: 'DELETE' });
+      await refreshPhotos();
+      if (selectedProd?.id === p.id) {
+        setCatPhotoData('');
+        setCatNote('');
+      }
+      setMessage({ text: `"${p.name}" rasmi o'chirildi`, bad: false });
+    } catch (e) {
+      setMessage({ text: (e as Error).message, bad: true });
+    }
+  };
 
   const open = async (file: Blob | undefined | null) => {
     if (!file) return;
@@ -138,9 +240,18 @@ export const Admin: React.FC = () => {
   return (
     <main>
       <header>
-        <h1>Rasmdan 3D mahsulot</h1>
+        <h1>OKA GO&apos;SHT — Admin</h1>
         <a href="./">Do&apos;konni ochish</a>
       </header>
+
+      <div className="admin-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'catalog'} className={tab === 'catalog' ? 'is-on' : ''} onClick={() => setTab('catalog')}>
+          Katalog rasmlari ({Object.keys(photoMap).length})
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'custom'} className={tab === 'custom' ? 'is-on' : ''} onClick={() => setTab('custom')}>
+          Yangi 3D mahsulot ({list.length}/18)
+        </button>
+      </div>
 
       {message && (
         <p className={message.bad ? 'note bad' : 'note good'} role="status" id="admin-message">
@@ -154,7 +265,110 @@ export const Admin: React.FC = () => {
         </label>
       )}
 
-      <div className="work">
+      {tab === 'catalog' && (
+        <section className="cat-panel">
+          <div className="cat-head">
+            <input
+              type="search"
+              className="cat-search"
+              placeholder="Mahsulot qidirish (kolbasa, pishloq, qazi, PLU)..."
+              value={catQuery}
+              onChange={(e) => setCatQuery(e.target.value)}
+            />
+          </div>
+
+          {selectedProd && (
+            <div className="cat-editor">
+              <div className="cat-editor-top">
+                <div>
+                  <b>{selectedProd.name}</b>
+                  <span>
+                    {selectedProd.categoryLabel} • {formatUzs(selectedProd.price)} / {selectedProd.unit}
+                  </span>
+                </div>
+                <button type="button" onClick={() => setSelectedProd(null)}>
+                  Yopish
+                </button>
+              </div>
+              <div className="cat-editor-grid">
+                <label className="cat-drop">
+                  {catPhotoData || photoMap[selectedProd.id]?.image ? (
+                    <img src={catPhotoData || photoMap[selectedProd.id]?.image} alt={selectedProd.name} />
+                  ) : (
+                    <span>Haqiqiy mahsulot rasmini tanlang (JPG/PNG/WEBP)</span>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!f) return;
+                      try {
+                        setCatPhotoData(await packCatalogPhoto(f));
+                      } catch {
+                        setMessage({ text: "Rasmni o'qib bo'lmadi", bad: true });
+                      }
+                    }}
+                  />
+                </label>
+                <div className="cat-editor-fields">
+                  <label className="field">
+                    Qisqa ma&apos;lumot (tarkibi / halol / izoh)
+                    <input
+                      type="text"
+                      maxLength={120}
+                      placeholder="Masalan: 100% halol mol go'shtidan, yangi partiya"
+                      value={catNote}
+                      onChange={(e) => setCatNote(e.target.value)}
+                    />
+                  </label>
+                  <div className="cat-editor-actions">
+                    <button type="button" className="save" disabled={catBusy} onClick={() => void saveCatalogPhoto()}>
+                      {catBusy ? 'Saqlanmoqda…' : 'Rasmni saqlash'}
+                    </button>
+                    {photoMap[selectedProd.id] && (
+                      <button type="button" className="cat-del" onClick={() => void removeCatalogPhoto(selectedProd)}>
+                        O&apos;chirish
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <ul className="list cat-list">
+            {filteredCatalog.slice(0, 80).map((p) => {
+              const entry = photoMap[p.id];
+              return (
+                <li key={p.id} className={selectedProd?.id === p.id ? 'is-selected' : ''}>
+                  <div
+                    className="thumb"
+                    style={entry?.image ? { backgroundImage: `url(${entry.image})`, backgroundSize: 'cover' } : undefined}
+                  >
+                    {!entry?.image && <span className="thumb-empty">Rasm yo&apos;q</span>}
+                  </div>
+                  <div>
+                    <b>{p.name}</b>
+                    <span>
+                      {formatUzs(p.price)} / {p.unit} • {p.categoryLabel}
+                    </span>
+                    {entry?.note && <small className="cat-note-preview">{entry.note}</small>}
+                  </div>
+                  <button type="button" onClick={() => pickCatalogProd(p)}>
+                    {entry?.image ? 'Tahrirlash' : '+ Rasm'}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {tab === 'custom' && (
+        <>
+          <div className="work">
         <section>
           <label
             className={over ? 'drop over' : 'drop'}
@@ -276,6 +490,8 @@ export const Admin: React.FC = () => {
           </li>
         ))}
       </ul>
+        </>
+      )}
     </main>
   );
 };
