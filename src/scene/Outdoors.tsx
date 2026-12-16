@@ -10,10 +10,11 @@ import type { Garage } from '../world/garage';
 import { RingTraffic } from '../world/district';
 import { CAR_MODELS, type CarModel, type Road, Traffic } from '../world/traffic';
 import { Boards, Fountain, Plane } from './CityLife';
+import { CarServiceHub } from './CarServiceHub';
 import { Passers } from './Passers';
 import type { GraphicsQuality } from './SceneLight';
 import { getShopAssets } from './assets';
-import { getShopMaterials, setNight, setSnow } from './materials';
+import { getShopMaterials, setNight, setSkyMood, setSnow } from './materials';
 import { useSettings } from '../core/settings';
 import { Snowfall } from './Snow';
 
@@ -119,8 +120,13 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
   const mats = getShopMaterials();
   const s = data.street;
 
-  useEffect(() => setNight(night), [night]);
-  const { snow } = useSettings();
+  const { snow, timeMode } = useSettings();
+  const timeModeRef = useRef(timeMode);
+  timeModeRef.current = timeMode;
+  const skyMoodRef = useRef({ night: night ? 1 : 0, sunset: 0 });
+  useEffect(() => {
+    if (timeMode === 'auto') setNight(night);
+  }, [night, timeMode]);
   useMemo(() => setSnow(snow), [snow]);
 
   // ---- trees
@@ -158,8 +164,8 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
     const sets = new Map(
       CAR_MODELS.map((model) => {
         const colors = all.filter((c) => c.model === model).map((c) => c.color);
-        // Reserve +2 spare slots per model so player can live-swap into ANY BMW/Mercedes from Garage!
-        const capacity = Math.max(2, colors.length + 2);
+        // Reserve +8 spare slots per model so player + online players can live-swap into ANY BMW/Mercedes from Garage!
+        const capacity = Math.max(8, colors.length + 8);
         const meshes = room.get(`car_${model}`)!.map((p) => {
           const mesh = add(p.geometry, mats.street(p.material), capacity);
           if (p.material === 'paint') {
@@ -170,7 +176,7 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
         return [model, meshes] as const;
       })
     );
-    const count = { wheel: 16, wheel_big: 16 };
+    const count = { wheel: 80, wheel_big: 24 };
     for (const c of all) count[wheelOf(c.model)] += s.cars[c.model].axles.length * 2;
     const wheelSet = (kind: keyof typeof count): WheelMeshGroup => {
       const spin: THREE.InstancedMesh[] = [];
@@ -184,7 +190,7 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
       return { spin, fixed };
     };
     const wheels = { wheel: wheelSet('wheel'), wheel_big: wheelSet('wheel_big') };
-    const shadows = add(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.carShadow, all.length + 2);
+    const shadows = add(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mats.carShadow, all.length + 34);
     shadows.renderOrder = 1;
     const paintMap = new Map<string, THREE.Color>();
     for (const [key, rgb] of Object.entries(s.paints)) {
@@ -213,7 +219,7 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
     const headLights = add(
       new THREE.BoxGeometry(0.04, 0.082, 0.22),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 3.05, 2.7) }),
-      4
+      64
     );
     headLights.count = 0;
 
@@ -318,9 +324,12 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
       pitch = 0,
       bodyRoll = 0,
       rearRolled?: number,
-      wheelLift?: ReadonlyArray<number>
+      wheelLift?: ReadonlyArray<number>,
+      dirt = 0
     ) => {
       const c = s.cars[model];
+      const modelMeshes = fleet.sets.get(model);
+      if (!modelMeshes || modelMeshes[0].count >= modelMeshes[0].instanceMatrix.count) return;
       ball.center.set(x, y + 1.2, z);
       // a little more than the car, since the camera moves on before the picture is drawn
       ball.radius = c.length / 2 + 2.5;
@@ -338,13 +347,15 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
       }
 
       body.compose(pos.set(x, y, z), turn, size.set(1, 1, 1));
-      const paintColor = fleet.paintMap.get(colorKey) ?? fleet.defaultPaint;
-      for (const mesh of fleet.sets.get(model)!) {
+      const baseColor = fleet.paintMap.get(colorKey) ?? fleet.defaultPaint;
+      const paintColor = dirt > 0.04 ? baseColor.clone().lerp(new THREE.Color('#7c766b'), Math.min(0.42, dirt * 0.42)) : baseColor;
+      for (const mesh of modelMeshes) {
         if (mesh.instanceColor) mesh.setColorAt(mesh.count, paintColor);
         mesh.setMatrixAt(mesh.count++, body);
       }
 
       const wGroup = fleet.wheels[wheelOf(model)];
+      if (wGroup.spin[0] && wGroup.spin[0].count + c.axles.length * 2 > wGroup.spin[0].instanceMatrix.count) return;
       let wi = 0;
       const rearSpin = rearRolled ?? rolled;
       for (let ai = 0; ai < c.axles.length; ai++) {
@@ -432,6 +443,37 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
       shadows.setMatrixAt(n, shade.m);
     };
 
+    // ---- Day / Sunset / Night live sky & lighting controller
+    const tm = timeModeRef.current;
+    let targetNight = nightRef.current ? 1 : 0;
+    let targetSunset = 0;
+    if (tm === 'day') {
+      targetNight = 0;
+      targetSunset = 0;
+    } else if (tm === 'sunset') {
+      targetNight = 0.24;
+      targetSunset = 1.0;
+    } else if (tm === 'night') {
+      targetNight = 1;
+      targetSunset = 0;
+    } else if (tm === 'cycle') {
+      // Smooth 180-second Day -> Golden Sunset -> Night -> Golden Dawn cycle
+      const phase = ((clock.elapsedTime / 180) % 1) * Math.PI * 2;
+      const sunHeight = Math.cos(phase); // +1 noon, 0 horizon, -1 midnight
+      targetNight = THREE.MathUtils.clamp(-sunHeight * 1.15 + 0.15, 0, 1);
+      targetSunset = Math.exp(-Math.pow(sunHeight / 0.34, 2));
+    }
+    const prevMood = skyMoodRef.current;
+    const smoothRate = 1 - Math.exp(-3.2 * dt);
+    const nextNight = prevMood.night + (targetNight - prevMood.night) * smoothRate;
+    const nextSunset = prevMood.sunset + (targetSunset - prevMood.sunset) * smoothRate;
+    if (Math.abs(nextNight - prevMood.night) > 0.0015 || Math.abs(nextSunset - prevMood.sunset) > 0.0015) {
+      prevMood.night = nextNight;
+      prevMood.sunset = nextSunset;
+      setSkyMood(nextNight, nextSunset);
+    }
+    const duskHeadlights = prevMood.night > 0.45 || prevMood.sunset > 0.55;
+
     const mapDots: MapCarDot[] | null = mapCarsRef ? [] : null;
     const obstacles: typeof garage.trafficObstacles = [];
 
@@ -442,7 +484,7 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
         garage.settleSuspension(c, dt);
       }
       const cy = Number.isNaN(c.y) ? groundAt(c.x, c.z) : c.y;
-      place.car(c.model, c.color, x, c.z, c.yaw, c.driven, c.steer, cy, c.pitch, c.roll, c.rearDriven, c.wheelLift);
+      place.car(c.model, c.color, x, c.z, c.yaw, c.driven, c.steer, cy, c.pitch, c.roll, c.rearDriven, c.wheelLift, c.dirt);
       shadow(i, x, c.z, c.yaw, c.size.length, c.size.width, cy);
       if (mapDots && !c.away && c !== garage.driving) mapDots.push({ x: c.x, z: c.z, own: true });
     });
@@ -483,6 +525,39 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
       solid(x, z, yaw, c.length, c.width);
       heard.push({ x, z, v: c.v, model: c.model });
     });
+
+    // ---- Online Players' Real 3D BMW/Mercedes Cars (any Garage model & paint color!)
+    let shadowIdx = firstTown + town.cars.length;
+    let headCount = 0;
+    for (const rc of garage.remoteCars.values()) {
+      const spec = s.cars[rc.model];
+      if (!spec) continue;
+      place.car(rc.model, rc.color, rc.x, rc.z, rc.yaw, rc.driven, 0, rc.y);
+      if (shadowIdx < shadows.instanceMatrix.count) {
+        shadow(shadowIdx++, rc.x, rc.z, rc.yaw, spec.length, spec.width, rc.y);
+      }
+      if (mapDots) mapDots.push({ x: rc.x, z: rc.z, own: true });
+      heard.push({ x: rc.x, z: rc.z, v: Math.abs(rc.v), model: rc.model });
+      if (duskHeadlights && headCount + 2 <= headLights.instanceMatrix.count) {
+        const [rcos, rsin] = [Math.cos(rc.yaw), Math.sin(rc.yaw)];
+        const [rhigh, rinX] = INDICATOR[rc.model] ?? [0.66, 0.05, 0.2];
+        shade.q.setFromAxisAngle(UP, rc.yaw);
+        for (const side of [-1, 1]) {
+          const ax = spec.length / 2 - rinX * 0.25;
+          const az = side * Math.max(0.28, spec.width / 2 - 0.30);
+          shade.m.compose(
+            shade.p.set(rc.x + ax * rcos + az * rsin, rc.y + rhigh + 0.03, rc.z - ax * rsin + az * rcos),
+            shade.q,
+            shade.s.set(1, 1, 1)
+          );
+          headLights.setMatrixAt(headCount++, shade.m);
+        }
+      }
+    }
+    // Clear unused remote shadow slots
+    for (let si = shadowIdx; si < shadows.instanceMatrix.count; si++) {
+      shadow(si, 9999, 9999, 0, 1, 1, s.road);
+    }
     garage.trafficObstacles = obstacles;
 
     if (mapCarsRef && mapDots) mapCarsRef.current = mapDots;
@@ -492,7 +567,6 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
     const fx = driftFx.current;
     let brakeCount = 0;
     let revCount = 0;
-    let headCount = 0;
     if (mine) {
       const speed = Math.hypot(mine.vx, mine.vz);
       sound.street?.skid(mine.drift, speed);
@@ -549,8 +623,8 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
         }
       }
 
-      // Headlights & dynamic road SpotLight beam (auto at night or toggled via L)
-      const lightsOn = mine.headlightsOverride ?? nightRef.current;
+      // Headlights & dynamic road SpotLight beam (auto at night/sunset or toggled via L)
+      const lightsOn = mine.headlightsOverride ?? duskHeadlights;
       if (lightsOn) {
         for (const side of [-1, 1]) {
           const ax = mine.size.length / 2 - inX * 0.25;
@@ -718,6 +792,7 @@ export const Outdoors: React.FC<OutdoorsProps> = ({
         target={beamTargetObj}
       />
       <Passers crowd={crowd} seated={quality === 'high' ? 11 : 6} groundAt={groundAt} />
+      <CarServiceHub roadY={s.road} garage={garage} />
       <Boards night={night} />
       {snow ? <Snowfall night={night} quality={quality} /> : <Fountain night={night} />}
       <Plane night={night} sound={sound} />

@@ -3118,8 +3118,8 @@ button:focus-visible {
   flex-shrink: 0;
 }
 
-/* Hide touch overlay cleanly whenever a modal or drawer is open */
-#ui-root:has(.full-map-backdrop, .modal-backdrop, .drawer-backdrop) .touch-layer {
+/* Hide touch overlay cleanly whenever a modal, drawer or quick chat is open */
+#ui-root:has(.full-map-backdrop, .modal-backdrop, .drawer-backdrop, .quick-chat-bar) .touch-layer {
   visibility: hidden;
   pointer-events: none;
 }
@@ -3591,5 +3591,416 @@ button:focus-visible {
 
   .dock {
     bottom: max(76px, calc(var(--safe-bottom) + 72px)) !important;
+  }
+}
+
+/* ==================== Smart Product Search, Promo Badges, Quick Chat & Fuel Pill ==================== */
+.promo-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #dc2626;
+  color: #fef08a;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  vertical-align: middle;
+}
+
+.promo-old-price {
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.search-modal-card {
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(640px, calc(100vh - 36px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: #ffffff;
+  color: var(--ink);
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+}
+
+.search-input-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 14px 10px;
+  padding: 0 12px;
+  height: 42px;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: var(--ink-2);
+}
+
+.search-input-bar:focus-within {
+  border-color: var(--oka-red);
+  background: #fff;
+}
+
+.search-input-bar input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 600 14px/1 inherit;
+  outline: none;
+}
+
+.search-clear-btn {
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.search-filter-row {
+  display: flex;
+  gap: 6px;
+  padding: 0 14px 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.search-filter-row::-webkit-scrollbar {
+  display: none;
+}
+
+.search-pill {
+  flex-shrink: 0;
+  padding: 6px 11px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.search-pill.is-promo {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.search-pill.is-active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+
+.search-pill.is-promo.is-active {
+  border-color: #dc2626;
+  background: #dc2626;
+  color: #fef08a;
+}
+
+.search-results {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.search-empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.search-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.search-result-row:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.search-result-row.has-promo {
+  border-color: #fde68a;
+  background: #fffdf5;
+}
+
+.search-result-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-result-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.search-result-top b {
+  font-size: 13.5px;
+  line-height: 1.25;
+}
+
+.search-result-main small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.search-result-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.search-price-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+}
+
+.search-price-col strong {
+  font-size: 13.5px;
+  color: var(--oka-red);
+}
+
+.search-gps-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #0ea5e9;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.search-gps-banner {
+  position: fixed;
+  top: max(64px, calc(var(--safe-top) + 56px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1.5px solid #38bdf8;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+  box-shadow: var(--shadow-1);
+  pointer-events: auto;
+  max-width: calc(100vw - 24px);
+}
+
+.search-gps-banner span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-gps-banner button {
+  border: 0;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1;
+}
+
+/* Quick Emoji & Live Chat Feed */
+.chat-feed {
+  position: fixed;
+  left: max(16px, var(--safe-left));
+  top: max(68px, calc(var(--safe-top) + 60px));
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: min(290px, calc(100vw - 120px));
+  pointer-events: none;
+}
+
+.chat-feed-line {
+  padding: 4px 9px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.78);
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 1.3;
+  backdrop-filter: blur(4px);
+}
+
+.chat-feed-line.is-self b {
+  color: #4ade80;
+}
+
+.quick-chat-bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(84px, calc(var(--safe-bottom) + 78px));
+  transform: translateX(-50%);
+  z-index: 36;
+  width: min(400px, calc(100vw - 20px));
+  padding: 10px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: var(--shadow-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.quick-chat-emojis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.quick-emoji-btn {
+  padding: 5px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.quick-emoji-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.quick-chat-form {
+  display: flex;
+  gap: 6px;
+}
+
+.quick-chat-form input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font: 600 13.5px/1 inherit;
+  outline: none;
+}
+
+.quick-chat-form input::placeholder {
+  color: #94a3b8;
+}
+
+.quick-chat-send {
+  padding: 0 13px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--oka-red);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.quick-chat-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Fuel & Avtomoyka status pill inside Speedometer */
+.fuel-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.fuel-pill[data-state='warn'] {
+  background: rgba(245, 158, 11, 0.28);
+  color: #fde68a;
+}
+
+.fuel-pill[data-state='low'] {
+  background: rgba(239, 68, 68, 0.42);
+  color: #fecaca;
+}
+
+.fuel-pill[data-state='fill'] {
+  background: rgba(34, 197, 94, 0.35);
+  color: #bbf7d0;
+}
+
+.fuel-pill[data-state='wash'] {
+  background: rgba(56, 189, 248, 0.35);
+  color: #e0f2fe;
+}
+
+@media (max-width: 900px), (max-height: 500px), (pointer: coarse) {
+  .fuel-pill {
+    padding: 2px 5px !important;
+    font-size: 10px !important;
+  }
+
+  .search-gps-banner {
+    top: max(44px, calc(var(--safe-top) + 42px)) !important;
+    font-size: 11px !important;
+    padding: 4px 8px 4px 10px !important;
+  }
+
+  .chat-feed {
+    left: max(94px, calc(var(--safe-left) + 92px)) !important;
+    top: max(44px, calc(var(--safe-top) + 42px)) !important;
+    max-width: calc(100vw - 108px) !important;
+  }
+
+  .chat-feed-line {
+    font-size: 10.5px !important;
+    padding: 3px 7px !important;
   }
 }

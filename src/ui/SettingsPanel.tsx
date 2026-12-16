@@ -1,12 +1,19 @@
 import React, { useEffect, useRef } from 'react';
 import { WORK_HOURS, clock } from '../core/workHours';
 import { EXTRAS } from '../core/extras';
-import { change, LIMITS, resetSettings, useSettings, type View } from '../core/settings';
+import { change, LIMITS, resetSettings, useSettings, type TimeMode, type View } from '../core/settings';
 import type { GraphicsQuality } from '../scene/SceneLight';
 import { Icon } from './Icon';
 import { Key } from './Key';
 
 export const VIEW_NAMES: Record<View, string> = { koz: "Ko'zdan", yelka: 'Yelkadan', uzoq: 'Uzoqdan' };
+export const TIME_MODE_NAMES: Record<TimeMode, string> = {
+  auto: 'Avto',
+  day: 'Kunduz',
+  sunset: 'Shom',
+  night: 'Tun',
+  cycle: 'Sikl'
+};
 
 interface SettingsPanelProps {
   quality: GraphicsQuality;
@@ -78,7 +85,12 @@ const KEYS: Array<[keys: string[], what: string]> = [
   [['Shift'], 'Yugurish'],
   [['Space'], 'Sakrash'],
   [['E'], 'Mahsulotni olish, eshikni ochish'],
+  [['/'], 'Mahsulot qidirish (GPS)'],
+  [['C'], 'Tezkor chat / emoji'],
   [['B'], 'Savatni ochish'],
+  [['G'], 'Garaj (BMW / Mercedes)'],
+  [['M'], 'Shahar xaritasi va GPS'],
+  [['T'], 'Kun / Shom / Tun almashishi'],
   [['F'], EXTRAS.driving ? "Kassaga o'tish, mashinaga o'tirish va tushish" : "Kassaga o'tish"],
   [['V'], "Ko'rinishni almashtirish"],
   [['Esc'], 'Oynani yopish']
@@ -86,7 +98,9 @@ const KEYS: Array<[keys: string[], what: string]> = [
 const CAR_KEYS: Array<[keys: string[], what: string]> = [
   [['W', 'S'], 'Gaz va tormoz, orqaga yurish'],
   [['A', 'D'], 'Rul'],
-  [['Space'], "Qo'l tormozi"],
+  [['Space'], "Qo'l tormozi (Drift)"],
+  [['Q', 'E', 'X'], 'Burilish / avariyka chiroqlari'],
+  [['L'], 'Faralar'],
   [['H'], 'Signal']
 ];
 const TOUCH: Array<[what: string, how: string]> = [
@@ -139,6 +153,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ quality, onQuality
         <div className="set-body">
           <section className="set-form">
             <Choice label="Ko'rinish" value={s.view} options={Object.entries(VIEW_NAMES) as Array<[View, string]>} onChange={(view) => change({ view })} />
+            <Choice
+              label="Kun vaqti"
+              value={s.timeMode}
+              options={Object.entries(TIME_MODE_NAMES) as Array<[TimeMode, string]>}
+              onChange={(timeMode) => change({ timeMode })}
+            />
             <Switch id="set-snow" label="Qor" on={s.snow} onChange={() => change({ snow: !s.snow })} />
             <Slider
               id="set-volume"

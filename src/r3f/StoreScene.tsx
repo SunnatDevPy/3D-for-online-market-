@@ -12,6 +12,7 @@ import { CozyFixtures } from './CozyFixtures';
 import { CustomStand } from '../custom/CustomStand';
 import { Decor, ModelProducts } from '../scene/ModelProducts';
 import { Figure, Sellers, Shoppers } from '../scene/People';
+import { ShelfBeacon } from '../scene/ShelfBeacon';
 import { ShelfTags } from '../scene/ShelfTags';
 import type { OnlineClient } from '../online/OnlineClient';
 import { Room } from '../scene/Room';
@@ -42,6 +43,10 @@ export interface DriveTelemetry {
   gear: string;
   rpm: number;
   signal: TurnSignal;
+  fuel: number;
+  dirt: number;
+  refueling: boolean;
+  washing: boolean;
 }
 import { AdaptiveResolution, Brightness, EnvCapture, GraphicsQuality, ScreenEffects } from '../scene/SceneLight';
 import {
@@ -98,6 +103,8 @@ export interface HoverTargetState {
 export interface SceneBridge {
   pickHovered(): void;
   guideToCheckout(): void;
+  /** Walks straight to a searched product on its shelf/fridge */
+  guideToItem(item: ItemPlacement): void;
   /** Walks to a place in the street by itself */
   walkTo(place: Place): void;
   resetPlayer(): void;
@@ -193,6 +200,9 @@ interface StoreSceneProps {
   onNotice?: (message: string) => void;
   /** Live traffic & parked car dots shared with Minimap / Full Map */
   mapCarsRef?: React.MutableRefObject<MapCarDot[]>;
+  /** Active product selected in smart search (shows 3D glowing shelf beacon) */
+  searchTarget?: ItemPlacement | null;
+  onArriveSearch?: (item: ItemPlacement) => void;
   onArrived: () => void;
   /** The shop is fully loaded and lit */
   onReady: () => void;
@@ -236,6 +246,8 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
   onSpeed,
   onNotice,
   mapCarsRef,
+  searchTarget = null,
+  onArriveSearch,
   onArrived,
   onReady,
   onSlow
@@ -540,6 +552,28 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
           ? layout.collision.findPath({ x, z }, CHECKOUT_ZONE_CENTER, 0.39, AT_SHOP)
           : [...alongStreet(layout, { x, z }, DOOR_SPOT), ...inside];
       },
+      guideToItem(item) {
+        if (!getOut()) return;
+        const [tx, , tz] = item.position;
+        // Find a walkable standing spot right in front of the shelf/fridge facing the aisle
+        let stand = layout.collision.resolve(tx, tz, 0.56);
+        if (Math.hypot(stand.x - tx, stand.z - tz) < 0.25) {
+          const candidates = [
+            { x: tx, z: tz + 0.85 },
+            { x: tx, z: tz - 0.85 },
+            { x: tx + 0.85, z: tz },
+            { x: tx - 0.85, z: tz }
+          ];
+          stand = candidates
+            .map((c) => layout.collision.resolve(c.x, c.z, 0.42))
+            .sort((a, b) => Math.hypot(a.x - tx, a.z - tz) - Math.hypot(b.x - tx, b.z - tz))[0];
+        }
+        const { x, z } = playerPos.current;
+        const insidePath = layout.collision.findPath(DOOR_SPOT, stand, 0.39, AT_SHOP);
+        autoPath.current = nearShop({ x, z })
+          ? layout.collision.findPath({ x, z }, stand, 0.39, AT_SHOP)
+          : [...alongStreet(layout, { x, z }, DOOR_SPOT), ...insidePath];
+      },
       walkTo(place) {
         if (!getOut()) return;
         const { x, z } = playerPos.current;
@@ -678,6 +712,8 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
     online.me.z = playerPos.current.z;
     online.me.yaw = garage.driving ? garage.driving.yaw - Math.PI / 2 : yaw.current;
     online.me.car = garage.driving ? garage.cars.indexOf(garage.driving) : -1;
+    online.me.model = garage.driving ? garage.driving.model : '';
+    online.me.color = garage.driving ? garage.driving.color : '';
 
     garage.guests(online.state.others, dt);
     self.root.visible = (mode === 'shopping' || mode === 'cart') && !garage.driving && reach.current > TOO_CLOSE;
@@ -739,7 +775,11 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
         drift: car.drift,
         gear: car.gear,
         rpm: car.rpm,
-        signal: car.signal
+        signal: car.signal,
+        fuel: car.fuel,
+        dirt: car.dirt,
+        refueling: car.refueling,
+        washing: car.washing
       });
       if (elapsed - edgeTold.current > 6 && layout.collision.atEdge(car.x, car.z, car.size.width / 2 + 0.1)) {
         edgeTold.current = elapsed;
@@ -1006,6 +1046,7 @@ const StoreSceneImpl: React.FC<StoreSceneProps> = ({
         <Decor pieces={layout.decor} />
         {layout.stand && <CustomStand />}
         <ShelfTags tags={layout.shelfTags} />
+        <ShelfBeacon target={searchTarget} playerPosRef={playerPos} onArrive={(item) => onArriveSearch?.(item)} />
         <EnvCapture onReady={onReady} />
         <primitive object={self.root} />
         <Sellers playerPosRef={playerPos} />

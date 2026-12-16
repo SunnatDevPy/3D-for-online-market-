@@ -103,14 +103,19 @@ const SNOW_ROAD = /* glsl */ `smoothstep( 0.6, 0.9, up ) * max(
 
 /** 1 while there is snow in the street */
 const SNOW = { value: 0 };
-/** 0 by day, 1 after closing time */
+/** 0 by day, 1 at night */
 const NIGHT = { value: 0 };
+/** 0 normal, 1 warm golden sunset */
+const SUNSET = { value: 0 };
 const pools = (lamps: Array<[number, number]>) =>
   lamps
     .map(([x, z]) => `		d = ( vRoomPos.xz - vec2( ${x.toFixed(1)}, ${z.toFixed(1)} ) ) / 4.6; warm += vec3( 1.0, 0.74, 0.46 ) * 2.4 * high * exp( - dot( d, d ) );`)
     .join('\n');
 /** After closing: blue dusk, the light that falls out of the shop, and round pools under the street lamps. */
 const nightLight = () => /* glsl */ `
+	if ( uSunset > 0.0 ) {
+		irradiance *= mix( vec3( 1.0 ), vec3( 1.24, 0.72, 0.44 ), uSunset );
+	}
 	if ( uNight > 0.0 ) {
 		irradiance *= mix( vec3( 1.0 ), vec3( 0.17, 0.21, 0.32 ), uNight );
 		vec2 d = ( vRoomPos.xz - vec2( - 0.4, 9.4 ) ) / vec2( 5.0, 2.6 );
@@ -159,7 +164,7 @@ const CALM_GLINTS = /* glsl */ `
 
 function patch<T extends THREE.MeshStandardMaterial>(mat: T, o: PatchOptions = {}): T {
   mat.onBeforeCompile = (shader) => {
-    if (o.outdoors) Object.assign(shader.uniforms, { uNight: NIGHT, uSnow: SNOW });
+    if (o.outdoors) Object.assign(shader.uniforms, { uNight: NIGHT, uSunset: SUNSET, uSnow: SNOW });
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -216,7 +221,10 @@ ${light}
     if (o.outdoors) {
       // customers in the hall stand under its lamps
       if (o.peopleNormals) light += '\n\tif ( vRoomPos.z < 8.4 && abs( vRoomPos.x + 0.9 ) < 5.2 && vRoomPos.z > - 8.6 ) iblIrradiance = iblIrradiance * 1.5 + 0.9;';
-      if (o.streetLit) light += '\n\tiblIrradiance *= mix( vec3( 1.0 ), vec3( 0.17, 0.21, 0.32 ), uNight );';
+      if (o.streetLit) {
+        light += '\n\tiblIrradiance *= mix( vec3( 1.0 ), vec3( 1.20, 0.74, 0.48 ), uSunset );';
+        light += '\n\tiblIrradiance *= mix( vec3( 1.0 ), vec3( 0.17, 0.21, 0.32 ), uNight );';
+      }
       // a summer day: brighter than the hall, with soft light in the shade
       else if (!o.reflectionOnly) {
         // in winter thin clouds take the edge off the shadows
@@ -225,7 +233,7 @@ ${light}
       light += nightLight();
       light += o.streetEnv ? '\n\tradiance *= mix( 1.0, 0.12, uNight );' : '\n\tradiance = vec3( 0.0 );';
     }
-    const pars = `${PARS}${o.outdoors ? 'uniform float uNight, uSnow;\n' : ''}${snow ? SNOW_PARS : ''}`;
+    const pars = `${PARS}${o.outdoors ? 'uniform float uNight, uSunset, uSnow;\n' : ''}${snow ? SNOW_PARS : ''}`;
 
     let f = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${pars}${o.instanceLight ? 'varying vec4 vLight;\n' : ''}${o.pars ?? ''}`)
@@ -669,10 +677,16 @@ function softShadow(): THREE.Texture {
   return t;
 }
 
+/** Continuous outdoor sky & lighting mood: night 0..1, sunset 0..1 */
+export function setSkyMood(night: number, sunset = 0): void {
+  NIGHT.value = Math.max(0, Math.min(1, night));
+  SUNSET.value = Math.max(0, Math.min(1, sunset));
+  applyNight();
+}
+
 /** Day or evening look of everything outside; the hall stays as it is. */
 export function setNight(night: boolean): void {
-  NIGHT.value = night ? 1 : 0;
-  applyNight();
+  setSkyMood(night ? 1 : 0, 0);
 }
 
 /** Snow lies in the street and on the trees, or not */
@@ -682,13 +696,23 @@ export function setSnow(snow: boolean): void {
 
 function applyNight(): void {
   if (!cached) return;
-  const n = NIGHT.value > 0;
-  const tint = (m: THREE.Material, day: [number, number, number], dusk: [number, number, number]) =>
-    (m as THREE.MeshBasicMaterial).color.setRGB(...(n ? dusk : day));
-  tint(cached.backdrop, [1.02, 1.02, 1.02], [0.075, 0.11, 0.22]);
-  tint(cached.street('leaves'), [1.25, 1.25, 1.2], [0.17, 0.22, 0.26]);
-  tint(cached.letter, [1.35, 1.32, 1.26], [2.6, 2.5, 2.3]);
-  cached.carShadow.opacity = n ? 0.3 : 0.62;
+  const n = NIGHT.value;
+  const s = SUNSET.value;
+  const mix3 = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t
+  ];
+  const blend = (
+    day: [number, number, number],
+    sunsetCol: [number, number, number],
+    dusk: [number, number, number]
+  ) => mix3(mix3(day, sunsetCol, s), dusk, n);
+
+  (cached.backdrop as THREE.MeshBasicMaterial).color.setRGB(...blend([1.02, 1.02, 1.02], [1.14, 0.66, 0.44], [0.075, 0.11, 0.22]));
+  (cached.street('leaves') as THREE.MeshBasicMaterial).color.setRGB(...blend([1.25, 1.25, 1.2], [1.18, 0.78, 0.5], [0.17, 0.22, 0.26]));
+  (cached.letter as THREE.MeshBasicMaterial).color.setRGB(...blend([1.35, 1.32, 1.26], [1.9, 1.75, 1.55], [2.6, 2.5, 2.3]));
+  cached.carShadow.opacity = 0.62 - 0.32 * n - 0.1 * s;
 }
 
 /** The picture of the street, taken once by EnvCapture. Cars, trunks and the shop window use it. */

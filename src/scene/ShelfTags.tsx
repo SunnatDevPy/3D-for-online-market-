@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
+import { getProductPromo } from '../core/promos';
 import { formatUzs, type ProductDTO } from '../integrations/posContract';
 import type { PriceTagPlacement } from '../r3f/StoreLayoutData';
 
@@ -26,31 +27,58 @@ const OUTLINE = [0, 1, 2, 3].flatMap((corner) =>
 
 /** Name on top, the price as large as it fits, next to it what it is for. */
 function drawTag(c: CanvasRenderingContext2D, p: ProductDTO, x: number, y: number): void {
+  const promo = getProductPromo(p);
   const fit = (text: string, weight: number, size: number, width: number) => {
     do c.font = `${weight} ${size--}px ${FONT}`;
     while (c.measureText(text).width > width && size > 14);
   };
-  c.fillStyle = '#ffffff';
+  c.fillStyle = promo ? '#fffbeb' : '#ffffff';
   c.fillRect(x, y, CELL_W, CELL_H);
-  c.fillStyle = '#b3131b';
-  c.fillRect(x, y, 16, CELL_H);
+  c.fillStyle = promo ? '#eab308' : '#b3131b';
+  c.fillRect(x, y, 18, CELL_H);
+
+  if (promo) {
+    // Crisp red AKSIYA discount ribbon on top-right
+    c.fillStyle = '#dc2626';
+    c.beginPath();
+    c.roundRect(x + CELL_W - 184, y + 8, 174, 42, 10);
+    c.fill();
+    c.fillStyle = '#fef08a';
+    c.font = `800 24px ${FONT}`;
+    c.fillText(`AKSIYA ${promo.badge}`, x + CELL_W - 170, y + 37);
+  }
 
   c.fillStyle = '#16181c';
-  fit(p.name, 700, 44, CELL_W - 56);
-  c.fillText(p.name, x + 34, y + 50);
+  fit(p.name, 700, 42, promo ? CELL_W - 224 : CELL_W - 56);
+  c.fillText(p.name, x + 34, y + 48);
 
   const price = formatUzs(p.price).replace(" so'm", '');
-  c.fillStyle = '#b3131b';
-  fit(price, 800, 132, CELL_W - 190);
-  c.fillText(price, x + 30, y + 168);
+  c.fillStyle = promo ? '#dc2626' : '#b3131b';
+  fit(price, 800, 128, CELL_W - 196);
+  c.fillText(price, x + 30, y + 166);
   const unitX = x + 46 + c.measureText(price).width;
   c.fillStyle = '#16181c';
-  c.font = `700 42px ${FONT}`;
-  c.fillText("so'm", unitX, y + 116);
-  c.fillText(`1 ${p.unit}`, unitX, y + 164);
-  c.fillStyle = '#5b616b';
-  c.font = `600 20px ${FONT}`;
-  if (p.plu) c.fillText(`PLU ${p.plu}`, x + 34, y + 194);
+  c.font = `700 40px ${FONT}`;
+  c.fillText("so'm", unitX, y + 114);
+  c.fillText(`1 ${p.unit}`, unitX, y + 160);
+
+  if (promo) {
+    const oldText = formatUzs(promo.originalPrice).replace(" so'm", '');
+    c.fillStyle = '#64748b';
+    c.font = `700 24px ${FONT}`;
+    c.fillText(oldText, x + 34, y + 194);
+    const ow = c.measureText(oldText).width;
+    c.strokeStyle = '#dc2626';
+    c.lineWidth = 3;
+    c.beginPath();
+    c.moveTo(x + 32, y + 186);
+    c.lineTo(x + 38 + ow, y + 186);
+    c.stroke();
+  } else {
+    c.fillStyle = '#5b616b';
+    c.font = `600 20px ${FONT}`;
+    if (p.plu) c.fillText(`PLU ${p.plu}`, x + 34, y + 194);
+  }
 }
 
 function buildPage(list: ProductDTO[], tags: PriceTagPlacement[]) {

@@ -20,13 +20,26 @@ const TICK_MS = 250;
 const MIN_POSE_MS = 90;
 const IDLE_EVICT_MS = 10 * 60 * 1000;
 const MAX_NAME = 16;
-const MAX_POSE_BYTES = 512;
+const MAX_CHAT = 36;
+const CHAT_TTL_MS = 6000;
+const MAX_POSE_BYTES = 768;
 
 /** Letters, digits and a few signs only: no line breaks, no links, nothing invisible */
 export const cleanName = (name) =>
   typeof name === 'string'
     ? name.replace(/[^\p{L}\p{M}\p{N} '’ʻ‘-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME).trim()
     : '';
+
+const SAFE_TOKEN = /^[a-z0-9_]{1,16}$/;
+const cleanToken = (v) => (typeof v === 'string' && SAFE_TOKEN.test(v) ? v : '');
+
+/** Strict chat sanitizer: blocks links/HTML/control chars, allows safe text + curated emojis */
+export const cleanChat = (msg) => {
+  if (typeof msg !== 'string') return '';
+  let s = msg.replace(/[\r\n\t<>`]/g, ' ').replace(/https?:\/\/\S+|www\.\S+|\b\S+\.(com|uz|ru|net|org|me)\b/gi, '');
+  s = s.replace(/[^\p{L}\p{M}\p{N} '’ʻ‘!?.,:+\-👋🔥💨🏁🛒😂❤️👍🚗⚡⛽✨]/gu, '');
+  return s.replace(/\s+/g, ' ').trim().slice(0, MAX_CHAT).trim();
+};
 
 export function clientIp(req) {
   if (process.env.TRUST_PROXY === '1') {
@@ -86,6 +99,15 @@ export function createOnline() {
       }
     }
 
+    // Expire old floating chat bubbles after CHAT_TTL_MS so they fade cleanly for everyone
+    for (const v of visitors.values()) {
+      if (v.pose && v.pose[7] && v.msgExp && now > v.msgExp) {
+        v.pose[7] = '';
+        v.msgExp = 0;
+        changed = true;
+      }
+    }
+
     if (!changed) {
       // a comment now and then keeps proxies from closing a quiet stream
       if (beat % 60 === 0) {
@@ -128,7 +150,7 @@ export function createOnline() {
       'X-Accel-Buffering': 'no',
       'X-Content-Type-Options': 'nosniff'
     });
-    const entry = { id, ip, res, openedAt: Date.now(), at: 0, pose: null };
+    const entry = { id, ip, res, openedAt: Date.now(), at: 0, msgAt: 0, msgExp: 0, pose: null };
     visitors.set(key, entry);
     ipStreams.set(ip, activeForIp + 1);
     safeWrite(key, entry, `event: hello\ndata: ${JSON.stringify({ id, key })}\n\n`);
@@ -180,7 +202,25 @@ export function createOnline() {
           clamp(m.z, -35, 230),
           Math.atan2(Math.sin(m.yaw), Math.cos(m.yaw))
         ].map((a) => Math.round(a * 100) / 100);
-        next.push(cleanName(m.name), Number.isInteger(m.car) && m.car >= 0 && m.car < 40 ? m.car : -1);
+        next.push(
+          cleanName(m.name),
+          Number.isInteger(m.car) && m.car >= 0 && m.car < 40 ? m.car : -1,
+          cleanToken(m.model),
+          cleanToken(m.color)
+        );
+        let activeMsg = v.pose && typeof v.pose[7] === 'string' && v.msgExp > now ? v.pose[7] : '';
+        if (typeof m.msg === 'string') {
+          const cleaned = cleanChat(m.msg);
+          if (cleaned && cleaned !== activeMsg && now - (v.msgAt || 0) >= 900) {
+            activeMsg = cleaned;
+            v.msgAt = now;
+            v.msgExp = now + CHAT_TTL_MS;
+          } else if (cleaned === '' && m.clearMsg === true) {
+            activeMsg = '';
+            v.msgExp = 0;
+          }
+        }
+        next.push(activeMsg);
         if (!v.pose || next.some((a, i) => a !== v.pose[i])) {
           v.pose = next;
           changed = true;

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import type { Garage } from '../world/garage';
+import { CAR_NAMES } from '../world/garage';
+import type { CarModel } from '../world/traffic';
 import type { OnlineClient } from '../online/OnlineClient';
 import { SELLERS, type SellerSpec } from '../r3f/StoreLayoutData';
 import { getShopAssets } from './assets';
@@ -253,16 +255,23 @@ interface Walker {
   yaw: number;
   seen: number;
   label: THREE.Sprite;
+  chat: THREE.Sprite;
   name: string;
+  sub: string;
+  msg: string;
 }
 
-/** What stands above an online visitor: a green dot, their name, and that a real person is there */
-function nameTexture(name: string): { map: THREE.CanvasTexture; ratio: number } {
+/** What stands above an online visitor: a green dot, their name, and walking/car status */
+function nameTexture(name: string, sub: string): { map: THREE.CanvasTexture; ratio: number } {
   const c = document.createElement('canvas');
   const g = c.getContext('2d')!;
   const font = '700 44px "Plus Jakarta Sans", Arial, sans-serif';
+  const subFont = '600 28px "Plus Jakarta Sans", Arial, sans-serif';
   g.font = font;
-  c.width = Math.ceil(Math.max(g.measureText(name).width + 112, 284));
+  const w1 = g.measureText(name).width;
+  g.font = subFont;
+  const w2 = g.measureText(sub).width;
+  c.width = Math.ceil(Math.max(w1 + 112, w2 + 112, 284));
   c.height = 116;
   g.fillStyle = 'rgba(16, 19, 24, 0.82)';
   g.beginPath();
@@ -275,28 +284,70 @@ function nameTexture(name: string): { map: THREE.CanvasTexture; ratio: number } 
   g.font = font;
   g.fillStyle = '#ffffff';
   g.fillText(name, 74, 58);
-  g.font = '600 28px "Plus Jakarta Sans", Arial, sans-serif';
+  g.font = subFont;
   g.fillStyle = '#a9e9c4';
-  g.fillText('onlayn mijoz', 74, 96);
+  g.fillText(sub, 74, 96);
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   return { map, ratio: c.width / c.height };
 }
 
-function setLabel(w: Walker, name: string): void {
+function chatBubbleTexture(msg: string): { map: THREE.CanvasTexture; ratio: number } {
+  const c = document.createElement('canvas');
+  const g = c.getContext('2d')!;
+  const font = '700 42px "Plus Jakarta Sans", "Segoe UI Emoji", Arial, sans-serif';
+  g.font = font;
+  const tw = g.measureText(msg).width;
+  c.width = Math.ceil(Math.max(tw + 76, 180));
+  c.height = 118;
+  g.fillStyle = '#ffffff';
+  g.beginPath();
+  g.roundRect(4, 4, c.width - 8, 86, 28);
+  g.fill();
+  g.beginPath();
+  g.moveTo(c.width / 2 - 16, 88);
+  g.lineTo(c.width / 2, 114);
+  g.lineTo(c.width / 2 + 16, 88);
+  g.fill();
+  g.fillStyle = '#111827';
+  g.font = font;
+  g.textAlign = 'center';
+  g.fillText(msg, c.width / 2, 62);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return { map, ratio: c.width / c.height };
+}
+
+function setLabel(w: Walker, name: string, sub: string): void {
   w.name = name;
+  w.sub = sub;
   w.label.userData.text = name;
-  const { map, ratio } = nameTexture(name);
+  const { map, ratio } = nameTexture(name, sub);
   w.label.material.map?.dispose();
   w.label.material.map = map;
   w.label.material.needsUpdate = true;
   w.label.userData.ratio = ratio;
 }
 
+function setChatBubble(w: Walker, msg: string): void {
+  w.msg = msg;
+  if (!msg) {
+    w.chat.visible = false;
+    return;
+  }
+  const { map, ratio } = chatBubbleTexture(msg);
+  w.chat.material.map?.dispose();
+  w.chat.material.map = map;
+  w.chat.material.needsUpdate = true;
+  w.chat.userData.ratio = ratio;
+}
+
 function disposeWalker(w: Walker): void {
   w.figure.dispose();
   w.label.material.map?.dispose();
   w.label.material.dispose();
+  w.chat.material.map?.dispose();
+  w.chat.material.dispose();
 }
 
 /** Other people who have the shop open, walking where they really walk. */
@@ -325,41 +376,56 @@ export const Shoppers: React.FC<{ online: OnlineClient; groundAt: (x: number, z:
         const label = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, toneMapped: false }));
         label.name = 'ism';
         label.renderOrder = 6;
-        w = { figure, phase: 0, speed: 0, yaw: o.yaw + Math.PI, seen: now, label, name: '' };
+        const chat = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, toneMapped: false }));
+        chat.name = 'chat';
+        chat.renderOrder = 7;
+        chat.visible = false;
+        w = { figure, phase: 0, speed: 0, yaw: o.yaw + Math.PI, seen: now, label, chat, name: '', sub: '', msg: '' };
         g.add(label);
+        g.add(chat);
         walkers.current.set(o.id, w);
         g.add(figure.root);
       }
       w.seen = now;
       const name = o.name || `Mehmon ${o.id}`;
-      if (name !== w.name) setLabel(w, name);
+      const carName = o.model && o.model in CAR_NAMES ? CAR_NAMES[o.model as CarModel] : '';
+      const sub = carName ? `🚗 ${carName}` : 'onlayn mijoz';
+      if (name !== w.name || sub !== w.sub) setLabel(w, name, sub);
+      if (o.msg !== w.msg) setChatBubble(w, o.msg);
       const p = w.figure.root.position;
       const [x0, z0] = [p.x, p.z];
-      const far = Math.hypot(o.x - x0, o.z - z0) > 3; // somebody who started again at the entrance
-      p.x = far ? o.x : ease(x0, o.x, 5, dt);
-      p.z = far ? o.z : ease(z0, o.z, 5, dt);
+      const far = Math.hypot(o.x - x0, o.z - z0) > 6;
+      p.x = far ? o.x : ease(x0, o.x, 6, dt);
+      p.z = far ? o.z : ease(z0, o.z, 6, dt);
       p.y = ease(p.y, groundAt(p.x, p.z), 9, dt);
       const moved = far ? 0 : Math.hypot(p.x - x0, p.z - z0);
       w.speed = ease(w.speed, Math.min(1, moved / dt / 1.6), 8, dt);
       w.phase += moved * 4.4;
-      // yaw 0 of the camera looks to -z, the figure looks to +z
       w.yaw += turn(o.yaw + Math.PI - w.yaw) * (1 - Math.exp(-7 * dt));
       w.figure.root.rotation.y = w.yaw;
       w.figure.walk(w.phase, w.speed < 0.02 ? 0 : w.speed);
-      // somebody in the same place as you would fill the whole picture
       const near = Math.hypot(p.x - state.camera.position.x, p.z - state.camera.position.z);
-      const drives = garage.cars[o.car]?.by === o.id;
+      const drives = Boolean(carName) || garage.cars[o.car]?.by === o.id;
       w.figure.root.visible = near > 0.55 && !drives;
-      // grows with the distance up to a point, so that it can be read across the street
       const high = 0.2 * Math.min(4, Math.max(1, near / 5));
+      const baseH = p.y + (drives ? 1.65 : 1.86);
       w.label.scale.set(high * (w.label.userData.ratio as number), high, 1);
-      w.label.position.set(p.x, p.y + (drives ? 1.5 : 1.86) + high / 2, p.z);
-      w.label.visible = near > 0.8 && near < 70;
+      w.label.position.set(p.x, baseH + high / 2, p.z);
+      w.label.visible = near > 0.8 && near < 75;
+      if (w.msg && near > 0.8 && near < 65) {
+        const ch = high * 1.08;
+        w.chat.scale.set(ch * ((w.chat.userData.ratio as number) || 2), ch, 1);
+        w.chat.position.set(p.x, baseH + high + ch * 0.58, p.z);
+        w.chat.visible = true;
+      } else {
+        w.chat.visible = false;
+      }
     }
     for (const [id, w] of walkers.current) {
       if (w.seen === now) continue;
       g.remove(w.figure.root);
       g.remove(w.label);
+      g.remove(w.chat);
       disposeWalker(w);
       walkers.current.delete(id);
     }

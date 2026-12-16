@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { GameMode } from '../core/EventBus';
+import { getProductPromo } from '../core/promos';
 import type { ShopStatus } from '../core/workHours';
+import type { ItemPlacement } from '../r3f/StoreLayoutData';
 import {
   CartItemDTO,
   formatQty,
@@ -90,6 +92,11 @@ interface ShopOverlayProps {
   sigRightRef?: React.MutableRefObject<HTMLElement | null>;
   /** Drift badge toggled directly by the 3D loop without React re-renders */
   driftRef?: React.MutableRefObject<HTMLElement | null>;
+  /** Fuel & Avtomoyka live badge ref */
+  fuelRef?: React.MutableRefObject<HTMLElement | null>;
+  /** Active product GPS guide from search */
+  searchTarget?: ItemPlacement | null;
+  onClearSearch?: () => void;
   onToggleCar: () => void;
   onCycleDriveCam?: () => void;
   onHorn: () => void;
@@ -142,6 +149,9 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
   sigLeftRef,
   sigRightRef,
   driftRef,
+  fuelRef,
+  searchTarget,
+  onClearSearch,
   onToggleCar,
   onCycleDriveCam,
   onHorn,
@@ -340,6 +350,14 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
 
           <MiniCart items={cartItems} total={cartTotal} onOpen={onOpenCart} />
           {miniMap}
+          {searchTarget && (
+            <div className="search-gps-banner" id="search-gps-banner">
+              <span>🎯 {searchTarget.product.name}</span>
+              <button type="button" aria-label="Qidiruv GPS ni yopish" onClick={stop(() => onClearSearch?.())}>
+                ×
+              </button>
+            </div>
+          )}
 
           {!driving && <div className={`reticle ${hasTarget ? 'targeted' : ''}`} id="reticle" />}
 
@@ -359,6 +377,9 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
                   <span className="sig-arrow" id="sig-right" ref={sigRightRef} aria-hidden="true">▶</span>
                   <span className="drift-badge" id="drift-badge" ref={driftRef}>
                     DRIFT
+                  </span>
+                  <span className="fuel-pill tabular" id="fuel-badge" ref={fuelRef}>
+                    ⛽ 100%
                   </span>
                   <div className="speed-name">{CAR_NAMES[driving]}</div>
                   {onCycleDriveCam && (
@@ -405,18 +426,31 @@ export const ShopOverlay: React.FC<ShopOverlayProps> = ({
                     </button>
                   </>
                 ) : item ? (
-                  <>
-                    <ProductThumb model={item.product.visual.model} size={64} />
-                    <div className="hover-text">
-                      <div className="hover-name">{item.product.name}</div>
-                      <div className="hover-price tabular">
-                        {formatUzs(item.product.price)} <small>/ {item.product.unit}{item.product.unit === 'kg' ? ', 0,5 kg dan' : ''}</small>
-                      </div>
-                    </div>
-                    <button type="button" className="hover-cta-btn" id="hover-add-btn" onClick={stop(onPickHovered)}>
-                      Savatga <Key>E</Key>
-                    </button>
-                  </>
+                  (() => {
+                    const promo = getProductPromo(item.product);
+                    return (
+                      <>
+                        <ProductThumb model={item.product.visual.model} size={64} />
+                        <div className="hover-text">
+                          <div className="hover-name">
+                            {item.product.name}{' '}
+                            {promo && <span className="promo-tag">AKSIYA {promo.badge}</span>}
+                          </div>
+                          <div className="hover-price tabular">
+                            {promo && <s className="promo-old-price">{formatUzs(promo.originalPrice)}</s>}{' '}
+                            {formatUzs(item.product.price)}{' '}
+                            <small>
+                              / {item.product.unit}
+                              {item.product.unit === 'kg' ? ', 0,5 kg dan' : ''}
+                            </small>
+                          </div>
+                        </div>
+                        <button type="button" className="hover-cta-btn" id="hover-add-btn" onClick={stop(onPickHovered)}>
+                          Savatga <Key>E</Key>
+                        </button>
+                      </>
+                    );
+                  })()
                 ) : null}
               </div>
             )}

@@ -8,6 +8,7 @@ import { shopStatus } from './core/workHours';
 import { EventBus, GameMode } from './core/EventBus';
 import { OnlineClient } from './online/OnlineClient';
 import { EXTRAS } from './core/extras';
+import { nextTimeMode } from './core/settings';
 import type { CarModel } from './world/traffic';
 import { MockPosProvider } from './integrations/mockPosProvider';
 import {
@@ -32,8 +33,10 @@ import type { Place } from './world/city';
 import { CAR_NAMES } from './world/garage';
 import type { MapCarDot } from './scene/Outdoors';
 import { OnlinePanel } from './ui/OnlinePanel';
+import { ProductSearchModal } from './ui/ProductSearchModal';
+import { QuickChat } from './ui/QuickChat';
 import { RotatePhone } from './ui/RotatePhone';
-import { SettingsPanel } from './ui/SettingsPanel';
+import { SettingsPanel, TIME_MODE_NAMES } from './ui/SettingsPanel';
 import { CompassHandle, ScanProgressState, ShopOverlay } from './ui/ShopOverlay';
 
 /** Not in the automated tests (unless ?kirish asks for it) and not for people who asked their computer for less movement */
@@ -91,10 +94,11 @@ export const App: React.FC = () => {
     runningTotal: 0
   });
   /** Which overlay modal/panel is open */
-  const [panel, setPanel] = useState<'online' | 'city' | 'garage' | null>(null);
+  const [panel, setPanel] = useState<'online' | 'city' | 'garage' | 'search' | 'chat' | null>(null);
   const panelRef = useRef(panel);
   panelRef.current = panel;
   const [gpsTarget, setGpsTarget] = useState<Place | null>(null);
+  const [searchTarget, setSearchTarget] = useState<ItemPlacement | null>(null);
   const [minimapSize, setMinimapSize] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem('minimap_size'));
@@ -460,6 +464,8 @@ export const App: React.FC = () => {
   const sigLeftRef = useRef<HTMLElement | null>(null);
   const sigRightRef = useRef<HTMLElement | null>(null);
   const driftRef = useRef<HTMLElement | null>(null);
+  const fuelRef = useRef<HTMLElement | null>(null);
+  const serviceStateRef = useRef({ refueling: false, washing: false, lowWarned: false });
   const handleSpeed = useCallback((t: DriveTelemetry) => {
     const text = String(Math.round(Math.abs(t.v) * 3.6));
     if (speedRef.current && speedRef.current.textContent !== text) speedRef.current.textContent = text;
@@ -475,7 +481,47 @@ export const App: React.FC = () => {
       const active = t.drift > 0.24 && Math.abs(t.v) > 2.4;
       driftRef.current.classList.toggle('is-active', active);
     }
-  }, []);
+    if (fuelRef.current) {
+      const pct = Math.round(t.fuel);
+      const label = t.washing ? '✨ Yuvilmoqda' : t.refueling ? `⛽ ${pct}% ↑` : `⛽ ${pct}%`;
+      if (fuelRef.current.textContent !== label) fuelRef.current.textContent = label;
+      fuelRef.current.dataset.state = t.washing
+        ? 'wash'
+        : t.refueling
+          ? 'fill'
+          : pct <= 12
+            ? 'low'
+            : pct <= 28
+              ? 'warn'
+              : 'ok';
+    }
+    const sv = serviceStateRef.current;
+    if (sv.refueling && !t.refueling && t.fuel >= 99) {
+      sound.playPaymentSuccess();
+      pushToast("⛽ Bak to'ldi! (100%)", 'success');
+    }
+    sv.refueling = t.refueling;
+    if (sv.washing && !t.washing && t.dirt <= 0.08) {
+      sound.playPaymentSuccess();
+      pushToast('✨ Mashina yaltirab ketdi! (Avtomoyka)', 'success');
+    }
+    sv.washing = t.washing;
+    if (t.fuel < 15 && !sv.lowWarned) {
+      sv.lowWarned = true;
+      pushToast("⛽ Yoqilg'i kam qoldi! Xaritadan Zapravkaga boring", 'warn');
+    } else if (t.fuel > 30) {
+      sv.lowWarned = false;
+    }
+  }, [pushToast, sound]);
+
+  const handleArriveSearch = useCallback(
+    (item: ItemPlacement) => {
+      setSearchTarget((cur) => (cur?.uid === item.uid ? null : cur));
+      sound.playPaymentSuccess();
+      pushToast(`🎯 Topildi: ${item.product.name}`, 'success');
+    },
+    [pushToast, sound]
+  );
 
   const handleArriveGps = useCallback(
     (place: Place) => {
@@ -513,6 +559,22 @@ export const App: React.FC = () => {
       if (e.code === 'KeyG' && !e.repeat) {
         e.preventDefault();
         setPanel((p) => (p === 'garage' ? null : 'garage'));
+        return;
+      }
+      if (e.code === 'Slash' && !e.repeat) {
+        e.preventDefault();
+        setPanel((p) => (p === 'search' ? null : 'search'));
+        return;
+      }
+      if (e.code === 'KeyC' && !e.repeat) {
+        e.preventDefault();
+        setPanel((p) => (p === 'chat' ? null : 'chat'));
+        return;
+      }
+      if (e.code === 'KeyT' && !e.repeat) {
+        e.preventDefault();
+        const next = nextTimeMode();
+        pushToast(`Kun vaqti: ${TIME_MODE_NAMES[next]}`, 'info');
         return;
       }
       if ((e.code === 'Digit9' || e.code === 'Numpad9') && !e.repeat) {
@@ -625,12 +687,14 @@ export const App: React.FC = () => {
             onInteractCheckout={handleInteractCheckout}
             onEscape={handleEscape}
             driving={driving}
-            paused={settingsOpen || panel === 'city' || panel === 'garage'}
+            paused={settingsOpen || panel === 'city' || panel === 'garage' || panel === 'search' || panel === 'chat'}
             onDrive={setDriving}
             onNearCar={setNearCar}
             onSpeed={handleSpeed}
             onNotice={pushToast}
             mapCarsRef={mapCarsRef}
+            searchTarget={searchTarget}
+            onArriveSearch={handleArriveSearch}
             onArrived={handleArrived}
             onReady={handleSceneReady}
             onSlow={handleSlow}
@@ -690,11 +754,28 @@ export const App: React.FC = () => {
                   pushToast(`${CAR_NAMES[model]} tayyor!`, 'success');
                 }}
               />
+              <ProductSearchModal
+                items={layout.items}
+                takenUids={takenUids}
+                open={panel === 'search'}
+                onToggle={() => setPanel((p) => (p === 'search' ? null : 'search'))}
+                onGuideToItem={(item) => {
+                  setPanel(null);
+                  setSearchTarget(item);
+                  bridgeRef.current?.guideToItem(item);
+                  pushToast(`🎯 Yo'l ko'rsatilmoqda: ${item.product.name}`, 'info');
+                }}
+              />
+              <QuickChat
+                online={online}
+                open={panel === 'chat'}
+                onToggle={() => setPanel((p) => (p === 'chat' ? null : 'chat'))}
+              />
             </>
           )
         }
         miniMap={
-          layout && panel !== 'city' && panel !== 'garage' ? (
+          layout && panel !== 'city' && panel !== 'garage' && panel !== 'search' ? (
             <MiniMap
               online={online}
               shop={getShopAssets().data}
@@ -754,6 +835,9 @@ export const App: React.FC = () => {
         sigLeftRef={sigLeftRef}
         sigRightRef={sigRightRef}
         driftRef={driftRef}
+        fuelRef={fuelRef}
+        searchTarget={searchTarget}
+        onClearSearch={() => setSearchTarget(null)}
         onToggleCar={() => bridgeRef.current?.toggleCar()}
         onCycleDriveCam={() => bridgeRef.current?.cycleDriveCamera()}
         onHorn={() => bridgeRef.current?.horn()}

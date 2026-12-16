@@ -1,4 +1,4 @@
-import { onRoad, type Spot } from './city';
+import { FUEL_BAY, onRoad, WASH_BAY, type Spot } from './city';
 import type { AABB2D, CollisionWorld } from './CollisionWorld';
 import type { CarModel } from './traffic';
 
@@ -79,6 +79,14 @@ export interface OwnCar {
   curbBump: number;
   /** Latest car/wall collision intensity (0..1) consumed by crash audio */
   crashImpact: number;
+  /** Fuel level 0..100 (refilled at Zapravka) */
+  fuel: number;
+  /** Accumulated road/snow dust 0..1 (cleaned at OKA Avtomoyka) */
+  dirt: number;
+  /** True while refueling at Zapravka */
+  refueling: boolean;
+  /** True while being washed at OKA Avtomoyka */
+  washing: boolean;
   /** Recent rear grip recovery factor 0..1 (prevents abrupt snap when releasing handbrake) */
   rearGrip: number;
   /** Internal tracker for auto-canceling turn signals after a corner */
@@ -212,9 +220,23 @@ export interface Pedals {
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+export interface RemoteCar {
+  id: number;
+  model: CarModel;
+  color: string;
+  x: number;
+  z: number;
+  y: number;
+  yaw: number;
+  v: number;
+  driven: number;
+}
+
 export class Garage {
   readonly cars: OwnCar[];
   readonly sizes: Record<CarModel, CarSize>;
+  /** Real-time 3D cars driven by other online players (any Garage model & color!) */
+  readonly remoteCars = new Map<number, RemoteCar>();
   /** The car the shopper sits in */
   driving: OwnCar | null = null;
   /** Places the traffic must keep free: used while the shopper's car arrives */
@@ -269,6 +291,10 @@ export class Garage {
         wheelLift: new Array(wheelCount).fill(0),
         curbBump: 0,
         crashImpact: 0,
+        fuel: 100,
+        dirt: 0,
+        refueling: false,
+        washing: false,
         rearGrip: 1,
         signalTurned: 0,
         size,
@@ -457,7 +483,10 @@ export class Garage {
     const car = this.driving;
     if (!car) return;
 
-    const [top, pull] = ENGINE[car.model] ?? USUAL;
+    const [rawTop, rawPull] = ENGINE[car.model] ?? USUAL;
+    const lowFuel = car.fuel <= 0.1;
+    const top = lowFuel ? 5.2 : rawTop;
+    const pull = lowFuel ? 4.2 : rawPull;
     const driftFactor = (DRIFT_BIAS[car.model] ?? 1.0) * (snow ? 1.18 : 1.0);
     const surfaceGrip = snow ? 0.72 : 1.0;
     const brakeScale = snow ? 0.78 : 1.0;
@@ -467,8 +496,33 @@ export class Garage {
     car.curbBump = 0;
     car.crashImpact = 0;
 
-    // Speed-sensitive steering limit: stays generous when counter-steering a drift!
+    // Gentle realistic fuel burn + snow/road dust accumulation + Zapravka / Avtomoyka service bays
     const speed = Math.hypot(car.vx, car.vz);
+    const fuelBurn = (Math.abs(gas) * 0.14 + car.drift * 0.1 + (speed > 1 ? 0.02 : 0)) * dt;
+    car.fuel = clamp(car.fuel - fuelBurn, 0, 100);
+    if (speed > 1.5) {
+      car.dirt = clamp(car.dirt + speed * (snow ? 0.0028 : 0.0014) * dt, 0, 1);
+    }
+
+    const inFuelBay =
+      Math.abs(car.x - FUEL_BAY.x) < FUEL_BAY.halfX &&
+      Math.abs(car.z - FUEL_BAY.z) < FUEL_BAY.halfZ &&
+      speed < 3.6;
+    car.refueling = inFuelBay && car.fuel < 99.9;
+    if (inFuelBay && car.fuel < 100) {
+      car.fuel = clamp(car.fuel + 36 * dt, 0, 100);
+    }
+
+    const inWashBay =
+      Math.abs(car.x - WASH_BAY.x) < WASH_BAY.halfX &&
+      Math.abs(car.z - WASH_BAY.z) < WASH_BAY.halfZ &&
+      speed < 5.2;
+    car.washing = inWashBay;
+    if (inWashBay) {
+      car.dirt = clamp(car.dirt - 0.55 * dt, 0, 1);
+    }
+
+    // Speed-sensitive steering limit: stays generous when counter-steering a drift!
     const driftBonus = Math.min(0.22, car.drift * 0.25);
     const maxSteer = clamp(0.66 / (1 + (speed / 12.5) ** 1.45) + driftBonus, 0.22, 0.72);
     const targetSteer = -wheel * maxSteer;
@@ -932,25 +986,77 @@ export class Garage {
     }
   }
 
-  /** Cars that other online visitors drive go where those drive them. car -1: on foot */
-  guests(others: ReadonlyArray<{ id: number; x: number; z: number; yaw: number; car: number }>, dt: number): void {
+  /** Cars that other online visitors drive go where those drive them (supports both parked slots & any Garage BMW/Mercedes!). */
+  guests(
+    others: ReadonlyArray<{ id: number; x: number; z: number; yaw: number; car: number; model?: string; color?: string }>,
+    dt: number
+  ): void {
+    const activeRemoteIds = new Set<number>();
     for (const car of this.cars) if (car.by && !others.some((o) => o.id === car.by && this.cars[o.car] === car)) car.by = 0;
+
     for (const o of others) {
-      const car = this.cars[o.car];
-      if (!car || car === this.driving || car.away || (car.by && car.by !== o.id)) continue;
-      car.by = o.id;
-      const k = Math.hypot(o.x - car.x, o.z - car.z) > 8 ? 1 : 1 - Math.exp(-5 * dt);
-      const turn = o.yaw + Math.PI / 2 - car.yaw;
-      const [x, z] = [car.x, car.z];
-      car.x += (o.x - x) * k;
-      car.z += (o.z - z) * k;
-      car.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * k;
-      car.vx = (car.x - x) / Math.max(dt, 1e-3);
-      car.vz = (car.z - z) / Math.max(dt, 1e-3);
-      car.v = Math.cos(car.yaw) * car.vx - Math.sin(car.yaw) * car.vz;
-      car.driven += k < 1 ? car.v * dt : 0;
-      car.rearDriven = car.driven;
-      this.settle(car);
+      const hasValidModel = Boolean(o.model && Object.prototype.hasOwnProperty.call(this.sizes, o.model));
+      const parkedCar = this.cars[o.car];
+      const useParked = Boolean(parkedCar && parkedCar !== this.driving && !parkedCar.away && (!parkedCar.by || parkedCar.by === o.id));
+
+      if (useParked && parkedCar) {
+        parkedCar.by = o.id;
+        if (hasValidModel && o.model) parkedCar.model = o.model as CarModel;
+        if (o.color) parkedCar.color = o.color;
+        const k = Math.hypot(o.x - parkedCar.x, o.z - parkedCar.z) > 8 ? 1 : 1 - Math.exp(-5 * dt);
+        const turn = o.yaw + Math.PI / 2 - parkedCar.yaw;
+        const [x, z] = [parkedCar.x, parkedCar.z];
+        parkedCar.x += (o.x - x) * k;
+        parkedCar.z += (o.z - z) * k;
+        parkedCar.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * k;
+        parkedCar.vx = (parkedCar.x - x) / Math.max(dt, 1e-3);
+        parkedCar.vz = (parkedCar.z - z) / Math.max(dt, 1e-3);
+        parkedCar.v = Math.cos(parkedCar.yaw) * parkedCar.vx - Math.sin(parkedCar.yaw) * parkedCar.vz;
+        parkedCar.driven += k < 1 ? parkedCar.v * dt : 0;
+        parkedCar.rearDriven = parkedCar.driven;
+        this.settle(parkedCar);
+        continue;
+      }
+
+      if (hasValidModel && o.model) {
+        activeRemoteIds.add(o.id);
+        const model = o.model as CarModel;
+        const color = o.color || DEFAULT_CAR_COLORS[model] || 'gagat';
+        let rc = this.remoteCars.get(o.id);
+        const targetYaw = o.yaw + Math.PI / 2;
+        if (!rc) {
+          rc = {
+            id: o.id,
+            model,
+            color,
+            x: o.x,
+            z: o.z,
+            y: this.groundAt(o.x, o.z),
+            yaw: targetYaw,
+            v: 0,
+            driven: 0
+          };
+          this.remoteCars.set(o.id, rc);
+        } else {
+          rc.model = model;
+          rc.color = color;
+          const k = Math.hypot(o.x - rc.x, o.z - rc.z) > 8 ? 1 : 1 - Math.exp(-6 * dt);
+          const [x, z] = [rc.x, rc.z];
+          rc.x += (o.x - x) * k;
+          rc.z += (o.z - z) * k;
+          const turn = targetYaw - rc.yaw;
+          rc.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * k;
+          rc.y = this.groundAt(rc.x, rc.z);
+          const vx = (rc.x - x) / Math.max(dt, 1e-3);
+          const vz = (rc.z - z) / Math.max(dt, 1e-3);
+          rc.v = Math.cos(rc.yaw) * vx - Math.sin(rc.yaw) * vz;
+          rc.driven += k < 1 ? rc.v * dt : 0;
+        }
+      }
+    }
+
+    for (const id of this.remoteCars.keys()) {
+      if (!activeRemoteIds.has(id)) this.remoteCars.delete(id);
     }
   }
 

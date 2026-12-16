@@ -176,6 +176,10 @@ export interface Place extends Spot {
   node: NodeId;
 }
 
+/** Drive-through service bays inside the paved Zapravka yard (district.json YARDS[0]) */
+export const FUEL_BAY = { x: -34.3, z: 94.0, halfX: 4.5, halfZ: 2.5 } as const;
+export const WASH_BAY = { x: -34.3, z: 100.2, halfX: 3.8, halfZ: 2.0 } as const;
+
 /** Shown in the list of places and on the map */
 export const CITY_PLACES: Place[] = [
   { id: 'dokon', name: "OKA GO'SHT", note: "Do'kon eshigi", x: 0.85, z: 11.5, node: 's5' },
@@ -190,7 +194,8 @@ export const CITY_PLACES: Place[] = [
   { id: 'kol', name: "Ko'l va pirs", note: 'Suv ustidagi yog\'och ko\'prik', x: NODES.pier[0], z: NODES.pier[1], node: 'pier' },
   { id: 'minoralar', name: 'Osmono\'par binolar', note: '36 qavatli minora maydoni', x: NODES.towers[0], z: NODES.towers[1], node: 'towers' },
   { id: 'stadion', name: 'Futbol maydoni', note: 'Darvozalar va yashil maydon', x: NODES.pitch[0], z: NODES.pitch[1], node: 'pitch' },
-  { id: 'zapravka', name: "Yoqilg'i shoxobchasi", note: "Egri yo'lning chetida", x: NODES.fuel[0], z: NODES.fuel[1], node: 'fuel' },
+  { id: 'zapravka', name: "Zapravka (Yoqilg'i)", note: "Bak to'ldirish shoxobchasi", x: FUEL_BAY.x, z: FUEL_BAY.z, node: 'fuel' },
+  { id: 'avtomoyka', name: 'OKA Avtomoyka', note: "Avtomatik ko'pikli yuvish", x: WASH_BAY.x, z: WASH_BAY.z, node: 'fuel' },
   { id: 'reklama', name: 'Reklama taxtasi', note: "Boshqa do'konlar uchun joy", x: -34, z: 14, node: 's1' }
 ];
 
